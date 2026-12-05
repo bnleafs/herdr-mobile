@@ -31,6 +31,7 @@ enum TelemetryStage {
   backgroundAttach,
   asideAsk,
   asideClear,
+  chatChrome,
 }
 
 /// Bounded connection path category for linkLive telemetry.
@@ -81,6 +82,7 @@ class TelemetryEnvelope {
     this.incomplete,
     this.answerChars,
     this.pollCount,
+    this.chromeState,
     this.user = 'jaya',
   });
 
@@ -115,6 +117,9 @@ class TelemetryEnvelope {
   final bool? incomplete;
   final int? answerChars;
   final int? pollCount;
+
+  /// F22 diagnostics: the chrome rule inputs as fixed flags (no content).
+  final String? chromeState;
   final String user;
 
   /// Serializes to a strongly-typed map.
@@ -150,6 +155,7 @@ class TelemetryEnvelope {
     'incomplete': ?incomplete,
     'answerChars': ?answerChars,
     'pollCount': ?pollCount,
+    'chromeState': ?chromeState,
     'user': user,
   };
 }

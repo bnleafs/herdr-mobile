@@ -32,14 +32,9 @@ class ChatChromePosition {
 
   bool get away => _away;
 
-  void settle(double extentAfter, double viewport) {
-    if (extentAfter > viewport) {
-      _away = true;
-    } else if (extentAfter <= 120) {
-      _away = false;
-    }
-    // In between: keep the current value (hysteresis).
-  }
+  /// The view came to rest [distance] px from its latest line: away exactly
+  /// when the view shows its "Jump to latest" button ([awayFrom]).
+  void settle(double distance, double awayFrom) => _away = distance > awayFrom;
 
   /// The person asked for the chrome back (the draft dot): not away until
   /// the next scroll settles far enough up.

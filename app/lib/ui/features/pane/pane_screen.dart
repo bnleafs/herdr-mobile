@@ -37,6 +37,8 @@ import '../agent_session/attach_sheet.dart';
 import '../attach/attach_kit.dart';
 import '../composer/composer_frame.dart';
 import '../../../fork/aside/aside_sheet.dart' show showAsideSheet;
+import '../../../fork/chat_chrome/chat_chrome.dart'
+    show ChatChrome, ChatChromeTranscript, ChromeNeeds, ChromeView, terminalJumpFrom;
 import '../create/new_agent_session_screen.dart' show openNewAgentSession;
 import '../create/session_prefill.dart' show SessionPrefill;
 import '../create/management_sheets.dart' show confirmClosePane;
@@ -107,6 +109,9 @@ class _PaneScreenState extends State<PaneScreen> {
   final _title = ValueNotifier<PaneTitle?>(null);
   PaneTitle? _known;
 
+  /// F22: the page's [ChatChrome] says here when the bar goes.
+  final _chromeHidden = ValueNotifier(false);
+
   MachineConnection? _machine;
   PaneViewModel? _vm;
 
@@ -129,6 +134,7 @@ class _PaneScreenState extends State<PaneScreen> {
     _screens?.left(this, leaving: leavingInForeground());
     _fleet.removeListener(_onFleet);
     _title.dispose();
+    _chromeHidden.dispose();
     _vm?.dispose();
     super.dispose();
   }
@@ -149,6 +155,9 @@ class _PaneScreenState extends State<PaneScreen> {
       // Its page is still mounted until the next frame.
       if (old != null) WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
       _machine = machine;
+      // F22: a new page (or none) starts with its chrome shown; the old one
+      // can't say so any more.
+      _chromeHidden.value = false;
       final vm = _vm = machine == null ? null : PaneViewModel.forMachine(machine, _paneId, wrap: _settings.wrap);
       _page = machine == null || vm == null
           ? null
@@ -162,6 +171,7 @@ class _PaneScreenState extends State<PaneScreen> {
                 prepare: widget.prepare,
                 attachKit: widget.attachKit,
                 readFile: widget.readFile,
+                chromeHidden: _chromeHidden,
               ),
             );
     }
@@ -270,6 +280,7 @@ class _PaneScreenState extends State<PaneScreen> {
         body: Column(
           children: [
             _Chrome(
+              hidden: _chromeHidden,
               bar: PaneTopBar(
                 agent: widget.agent,
                 title: _title,
@@ -289,13 +300,23 @@ class _PaneScreenState extends State<PaneScreen> {
 
 /// The chrome above the pane: the one slim bar ([PaneTopBar]). Landscape with
 /// the keyboard up ([compactLayout]): none, only the terminal and composer fit.
+///
+/// F22: while the page hides its chrome ([hidden]), the bar is offstage too,
+/// kept alive for when it comes back.
 class _Chrome extends StatelessWidget {
-  const _Chrome({required this.bar});
+  const _Chrome({required this.hidden, required this.bar});
 
+  final ValueNotifier<bool> hidden;
   final Widget bar;
 
   @override
-  Widget build(BuildContext context) => compactLayout(context) ? const SizedBox.shrink() : bar;
+  Widget build(BuildContext context) => compactLayout(context)
+      ? const SizedBox.shrink()
+      : ValueListenableBuilder(
+          valueListenable: hidden,
+          builder: (context, hidden, bar) => Offstage(offstage: hidden, child: bar),
+          child: bar,
+        );
 }
 
 /// The pane's machine was removed: nothing to read from. Back (the bar's)
@@ -337,6 +358,7 @@ class _PaneBody extends StatelessWidget {
     required this.prepare,
     this.attachKit,
     this.readFile,
+    required this.chromeHidden,
   });
 
   final MachineConnection machine;
@@ -346,6 +368,7 @@ class _PaneBody extends StatelessWidget {
   final Future<PreparedImage> Function(Uint8List input) prepare;
   final AttachKit? attachKit;
   final Future<Uint8List> Function(String path)? readFile;
+  final ValueNotifier<bool> chromeHidden;
 
   @override
   Widget build(BuildContext context) => MultiProvider(
@@ -353,7 +376,14 @@ class _PaneBody extends StatelessWidget {
       ChangeNotifierProvider.value(value: machine),
       ChangeNotifierProvider.value(value: viewModel),
     ],
-    child: _PaneView(agent: agent, picker: picker, prepare: prepare, attachKit: attachKit, readFile: readFile),
+    child: _PaneView(
+      agent: agent,
+      picker: picker,
+      prepare: prepare,
+      attachKit: attachKit,
+      readFile: readFile,
+      chromeHidden: chromeHidden,
+    ),
   );
 }
 
@@ -389,13 +419,21 @@ bool compactLayout(BuildContext context) => context.dependOnInheritedWidgetOfExa
 /// composes the regions. Every region selects only what it shows, so a
 /// notify about some other pane rebuilds nothing here.
 class _PaneView extends StatefulWidget {
-  const _PaneView({required this.agent, required this.picker, required this.prepare, this.attachKit, this.readFile});
+  const _PaneView({
+    required this.agent,
+    required this.picker,
+    required this.prepare,
+    this.attachKit,
+    this.readFile,
+    required this.chromeHidden,
+  });
 
   final PaneAgent agent;
   final AttachPicker picker;
   final Future<PreparedImage> Function(Uint8List input) prepare;
   final AttachKit? attachKit;
   final Future<Uint8List> Function(String path)? readFile;
+  final ValueNotifier<bool> chromeHidden;
 
   @override
   State<_PaneView> createState() => _PaneViewState();
@@ -641,8 +679,29 @@ class _PaneViewState extends State<_PaneView> {
     }
   }
 
+  late final MachineConnection _machine = context.read<MachineConnection>();
+  late final _chromeWatch = Listenable.merge([_dockAsking, _machine]);
+
+  /// F22: what keeps the chrome: a question in the dock, or the agent
+  /// blocked on something only the keys can answer.
+  ChromeNeeds _needs() {
+    final blocked = _machine.isLive && _machine.paneById(_paneId)?.status == AgentStatus.blocked;
+    return (request: _dockAsking.value || blocked, terminal: false, login: false);
+  }
+
   @override
-  Widget build(BuildContext context) => _PaneLayout(
+  Widget build(BuildContext context) => ChatChrome(
+    view: ChromeView.terminal,
+    watch: _chromeWatch,
+    needs: _needs,
+    input: _input,
+    commands: _commands,
+    onHidden: (hidden) => widget.chromeHidden.value = hidden,
+    builder: (context, hidden) => _layout(hidden),
+  );
+
+  Widget _layout(bool hidden) => _PaneLayout(
+    hidden: hidden,
     keysOpen: _keysOpen,
     onToggleKeys: () => setState(() => _keysOpen = !_keysOpen),
     banner: _Banner(paneId: _paneId, onRetry: _retry),
@@ -651,7 +710,12 @@ class _PaneViewState extends State<_PaneView> {
     // to the next agent.
     terminal: AgentSwipe(
       agent: widget.agent,
-      child: _TerminalPanel(paneId: _paneId, onLinkTap: _openLink),
+      child: ChatChromeTranscript(
+        awayFrom: terminalJumpFrom,
+        // The rows' list sits inside the sideways one of a wide terminal.
+        depth: 1,
+        child: _TerminalPanel(paneId: _paneId, onLinkTap: _openLink),
+      ),
     ),
     palette: Column(
       mainAxisSize: MainAxisSize.min,
@@ -699,6 +763,7 @@ class _PaneViewState extends State<_PaneView> {
 /// animation, and must not rebuild them.
 class _PaneLayout extends StatelessWidget {
   const _PaneLayout({
+    required this.hidden,
     required this.banner,
     required this.terminal,
     required this.palette,
@@ -722,10 +787,15 @@ class _PaneLayout extends StatelessWidget {
   final bool keysOpen;
   final VoidCallback onToggleKeys;
 
+  /// F22: the chrome is away; the terminal takes the whole screen and keeps
+  /// clear of the system bars itself.
+  final bool hidden;
+
   @override
   Widget build(BuildContext context) {
     final compact = compactLayout(context);
     final top = MediaQuery.paddingOf(context).top;
+    final bottom = MediaQuery.paddingOf(context).bottom;
     // A phone on its side: no docked answers, a question and its chips
     // would leave the terminal a few rows.
     final short = AppTopBar.isShort(context);
@@ -734,54 +804,67 @@ class _PaneLayout extends StatelessWidget {
         banner,
         Expanded(
           child: Padding(
-            padding: EdgeInsets.fromLTRB(Gap.lg, compact ? top + Gap.xs : Gap.xs, Gap.lg, compact ? Gap.xs : Gap.sm),
+            padding: EdgeInsets.fromLTRB(
+              Gap.lg,
+              compact || hidden ? top + Gap.xs : Gap.xs,
+              Gap.lg,
+              hidden ? bottom + Gap.xs : (compact ? Gap.xs : Gap.sm),
+            ),
             child: terminal,
           ),
         ),
         // Toasts stand above all of this (the keys and the composer), not
         // over it.
-        ToastShelf(
-          aboveKeyboard: true,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (!compact) palette,
-              if (!compact && !short) dock,
-              if (!compact || keysOpen) keys,
-              if (!compact && !short) phrases,
-              if (!compact)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: Gap.lg),
-                  child: chips,
-                ),
-              SafeArea(
-                top: false,
-                child: Padding(
-                  padding: EdgeInsets.only(left: Gap.lg, right: Gap.lg, bottom: compact ? Gap.xs : Gap.sm),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      if (compact)
-                        SizedBox(
-                          height: composerMinHeight,
-                          child: Center(
-                            child: Padding(
-                              padding: const EdgeInsets.only(right: Gap.sm),
-                              child: CircleButton(
-                                icon: LucideIcons.keyboard,
-                                tooltip: keysOpen ? 'Hide keys' : 'Show keys',
-                                active: keysOpen,
-                                onPressed: onToggleKeys,
+        // Hidden, it stays alive offstage; off tickers, its shelf lets toasts
+        // drop to the screen's edge.
+        TickerMode(
+          enabled: !hidden,
+          child: Offstage(
+            offstage: hidden,
+            child: ToastShelf(
+              aboveKeyboard: true,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (!compact) palette,
+                  if (!compact && !short) dock,
+                  if (!compact || keysOpen) keys,
+                  if (!compact && !short) phrases,
+                  if (!compact)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: Gap.lg),
+                      child: chips,
+                    ),
+                  SafeArea(
+                    top: false,
+                    child: Padding(
+                      padding: EdgeInsets.only(left: Gap.lg, right: Gap.lg, bottom: compact ? Gap.xs : Gap.sm),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          if (compact)
+                            SizedBox(
+                              height: composerMinHeight,
+                              child: Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.only(right: Gap.sm),
+                                  child: CircleButton(
+                                    icon: LucideIcons.keyboard,
+                                    tooltip: keysOpen ? 'Hide keys' : 'Show keys',
+                                    active: keysOpen,
+                                    onPressed: onToggleKeys,
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
-                        ),
-                      Expanded(child: composer),
-                    ],
+                          Expanded(child: composer),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ],

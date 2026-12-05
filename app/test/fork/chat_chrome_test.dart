@@ -1,0 +1,599 @@
+// F22: the chat screen's chrome (session bar, link strip, plan, bottom
+// region) hides in landscape (full screen) and while reading history in
+// portrait. Each test name starts with its spec id (E01: …).
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:herdr_mobile/data/acp/acp_models.dart';
+import 'package:herdr_mobile/data/acp/session_state.dart';
+import 'package:herdr_mobile/ui/core/kit.dart';
+import 'package:herdr_mobile/ui/features/agent_session/agent_session_screen.dart';
+import 'package:herdr_mobile/ui/features/agent_session/session_bar.dart';
+import 'package:herdr_mobile/ui/features/agent_session/transcript_view.dart';
+
+import '../support/fake_agent_session.dart';
+
+import 'package:herdr_mobile/fork/chat_chrome/chat_chrome_rules.dart';
+
+/// Copied harness pattern from test/ui/agent_session_screen_test.dart (not
+/// imported from it): pumps the real screen at [size].
+Future<void> pumpScreen(WidgetTester tester, FakeAgentSession session, {Size size = const Size(412, 892)}) async {
+  tester.view.physicalSize = size * 2;
+  tester.view.devicePixelRatio = 2;
+  addTearDown(tester.view.reset);
+  addTearDown(tester.view.resetViewInsets);
+  final screen = AgentSessionScreen(key: ObjectKey(session), session: session);
+  await tester.pumpWidget(MaterialApp(theme: AppTheme.light(), home: screen));
+  await tester.pump(const Duration(milliseconds: 100));
+}
+
+ScrollPosition transcriptPosition(WidgetTester tester) => tester
+    .state<ScrollableState>(find.descendant(of: find.byType(TranscriptView), matching: find.byType(Scrollable)).first)
+    .position;
+
+/// Records SystemChrome.setEnabledSystemUIMode calls as their argument string.
+List<String> recordSystemUi(WidgetTester tester) {
+  final modes = <String>[];
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'SystemChrome.setEnabledSystemUIMode') {
+      modes.add('${call.arguments}');
+    }
+    return null;
+  });
+  addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+  return modes;
+}
+
+List<TranscriptItem> longItems(int pairs) => [
+  for (var i = 0; i < pairs; i++) ...[userMsg('u$i', 'question $i'), agentMsg('a$i', 'message number $i')],
+];
+
+void main() {
+  group('rules', () {
+    test('E01: landscape hides with no override and shows once revealed', () {
+      expect(
+        ChatChromeRules.hidden(
+          landscape: true,
+          revealed: false,
+          away: false,
+          keyboard: false,
+          palette: false,
+          pending: false,
+          accessible: false,
+        ),
+        isTrue,
+      );
+      expect(
+        ChatChromeRules.hidden(
+          landscape: true,
+          revealed: true,
+          away: false,
+          keyboard: false,
+          palette: false,
+          pending: false,
+          accessible: false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('E02: portrait chrome follows away when no override holds', () {
+      expect(
+        ChatChromeRules.hidden(
+          landscape: false,
+          revealed: false,
+          away: true,
+          keyboard: false,
+          palette: false,
+          pending: false,
+          accessible: false,
+        ),
+        isTrue,
+      );
+      expect(
+        ChatChromeRules.hidden(
+          landscape: false,
+          revealed: false,
+          away: false,
+          keyboard: false,
+          palette: false,
+          pending: false,
+          accessible: false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('E03: any override shows the chrome in either orientation', () {
+      for (final landscape in [true, false]) {
+        for (final override in ['keyboard', 'palette', 'pending', 'accessible']) {
+          expect(
+            ChatChromeRules.hidden(
+              landscape: landscape,
+              revealed: false,
+              away: true,
+              keyboard: override == 'keyboard',
+              palette: override == 'palette',
+              pending: override == 'pending',
+              accessible: override == 'accessible',
+            ),
+            isFalse,
+            reason: '$override in ${landscape ? 'landscape' : 'portrait'}',
+          );
+        }
+      }
+    });
+
+    test('E04: position turns away past one screen and back only near latest', () {
+      final position = ChatChromePosition();
+      expect(position.away, isFalse);
+      // Half a screen above the end: nothing changes.
+      position.settle(400, 800);
+      expect(position.away, isFalse);
+      // More than one screen above the end: away.
+      position.settle(801, 800);
+      expect(position.away, isTrue);
+      // In between the thresholds: hysteresis keeps away.
+      position.settle(400, 800);
+      expect(position.away, isTrue);
+      // Near latest (<= 120): back.
+      position.settle(120, 800);
+      expect(position.away, isFalse);
+      // In between while not away: still not away.
+      position.settle(400, 800);
+      expect(position.away, isFalse);
+    });
+  });
+
+  group('screen', () {
+    testWidgets('E12: opening in landscape hides chrome, records immersiveSticky, shows pill', (tester) async {
+      final modes = recordSystemUi(tester);
+      await pumpScreen(tester, FakeAgentSession(), size: const Size(892, 412));
+      await tester.pumpAndSettle();
+      expect(find.byType(SessionBar), findsNothing, reason: 'session bar hidden in landscape');
+      expect(find.byType(TextField), findsNothing, reason: 'composer hidden in landscape');
+      expect(find.byKey(const Key('chatChromePill')), findsOneWidget);
+      expect(modes.any((m) => m.contains('immersiveSticky')), isTrue, reason: 'got $modes');
+    });
+
+    testWidgets('E13: tapping the pill shows chrome and it stays shown after a far drag', (tester) async {
+      final modes = recordSystemUi(tester);
+      final session = FakeAgentSession(state: stateWith(items: longItems(150)));
+      await pumpScreen(tester, session, size: const Size(892, 412));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('chatChromePill')));
+      await tester.pumpAndSettle();
+      expect(find.byType(SessionBar), findsOneWidget);
+      expect(find.byType(TextField), findsOneWidget);
+      expect(modes.any((m) => m.contains('edgeToEdge')), isTrue, reason: 'got $modes');
+      // Drag to more than one screen above the end: landscape reveal holds.
+      await tester.drag(find.byType(TranscriptView), const Offset(0, 500));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(transcriptPosition(tester).extentAfter, greaterThan(300));
+      expect(find.byType(SessionBar), findsOneWidget, reason: 'revealed chrome survives scrolling');
+    });
+
+    testWidgets('E14: rotating to portrait and back re-hides after the pill was tapped', (tester) async {
+      const landscape = Size(892, 412);
+      const portrait = Size(412, 892);
+      final session = FakeAgentSession(state: stateWith(items: longItems(20)));
+      await pumpScreen(tester, session, size: landscape);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('chatChromePill')));
+      await tester.pumpAndSettle();
+      expect(find.byType(SessionBar), findsOneWidget);
+      tester.view.physicalSize = portrait * 2;
+      await tester.pump();
+      await tester.pumpAndSettle();
+      tester.view.physicalSize = landscape * 2;
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(find.byType(SessionBar), findsNothing, reason: 'pill reveal resets on rotation');
+      expect(find.byKey(const Key('chatChromePill')), findsOneWidget);
+    });
+
+    testWidgets('E16: keyboard up shows chrome in landscape; closing it hides again with focus kept', (tester) async {
+      await pumpScreen(tester, FakeAgentSession(), size: const Size(892, 412));
+      await tester.pumpAndSettle();
+      expect(find.byType(SessionBar), findsNothing);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(find.byType(SessionBar), findsOneWidget, reason: 'keyboard is an override');
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      tester.view.viewInsets = FakeViewPadding.zero;
+      await tester.pump();
+      await tester.pumpAndSettle();
+      // The composer field keeps focus (Android keeps it after the keyboard
+      // closes) but focus alone must not pin the chrome open.
+      final field = tester.widget<TextField>(find.byType(TextField, skipOffstage: false));
+      expect(field.focusNode?.hasFocus, isTrue);
+      expect(find.byType(SessionBar), findsNothing, reason: 'rules apply again after the keyboard closes');
+    });
+
+    testWidgets('E17: a pending permission request shows chrome and dock; resolving re-hides', (tester) async {
+      final session = FakeAgentSession(
+        state: stateWith(items: longItems(150), pending: [PendingPermission('p1', permissionRequest())]),
+      );
+      await pumpScreen(tester, session, size: const Size(412, 892));
+      // Portrait while away would hide, but the pending request overrides.
+      await tester.drag(find.byType(TranscriptView), const Offset(0, 500));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(find.byType(SessionBar), findsOneWidget, reason: 'pending shows the chrome');
+      expect(find.textContaining('Allow once', findRichText: true), findsWidgets, reason: 'the permission dock');
+      session.push(stateWith(items: longItems(150)));
+      await tester.pump();
+      await tester.pumpAndSettle();
+      // Still away: no scroll settled since (the dock closing grows the list's
+      // window downwards, which is not the reader moving).
+      expect(find.byType(SessionBar), findsNothing, reason: 'hidden again once resolved while away');
+    });
+
+    testWidgets('E18: accessible navigation keeps the chrome shown in landscape and on an away drag', (tester) async {
+      await pumpScreen(tester, FakeAgentSession(), size: const Size(892, 412));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: MediaQuery(
+            data: MediaQueryData(accessibleNavigation: true, size: const Size(892, 412)),
+            child: AgentSessionScreen(key: ObjectKey(FakeAgentSession()), session: FakeAgentSession()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(SessionBar), findsOneWidget, reason: 'TalkBack overrides landscape hiding');
+    });
+
+    testWidgets('E23: popping a hidden landscape chat records edgeToEdge last', (tester) async {
+      final modes = recordSystemUi(tester);
+      final session = FakeAgentSession();
+      tester.view.physicalSize = const Size(892, 412) * 2;
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () {
+                  Navigator.of(context).push(MaterialPageRoute(builder: (_) => AgentSessionScreen(session: session)));
+                },
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SessionBar), findsNothing);
+      expect(modes.any((m) => m.contains('immersiveSticky')), isTrue);
+      Navigator.of(tester.element(find.byType(AgentSessionScreen))).pop();
+      await tester.pumpAndSettle();
+      expect(modes.last, contains('edgeToEdge'), reason: 'got $modes');
+    });
+
+    testWidgets('E24: a route on top restores edgeToEdge; back on top re-hides with immersiveSticky', (tester) async {
+      final modes = recordSystemUi(tester);
+      final session = FakeAgentSession();
+      tester.view.physicalSize = const Size(892, 412) * 2;
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: AgentSessionScreen(session: session),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(SessionBar), findsNothing);
+      Navigator.of(tester.element(find.byType(AgentSessionScreen)))
+          .push(MaterialPageRoute(builder: (_) => const Scaffold(body: Text('photo'))));
+      await tester.pumpAndSettle();
+      expect(modes.last, contains('edgeToEdge'), reason: 'got $modes');
+      Navigator.of(tester.element(find.text('photo'))).pop();
+      await tester.pumpAndSettle();
+      expect(modes.last, contains('immersiveSticky'), reason: 'got $modes');
+      expect(find.byType(SessionBar), findsNothing, reason: 'hidden again when the chat is the top route');
+    });
+
+    testWidgets('E25: replacing the chat (agent swipe) leaves immersiveSticky last', (tester) async {
+      final modes = recordSystemUi(tester);
+      final first = FakeAgentSession();
+      final second = FakeAgentSession();
+      tester.view.physicalSize = const Size(892, 412) * 2;
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: AgentSessionScreen(session: first),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Navigator.of(tester.element(find.byType(AgentSessionScreen)))
+          .pushReplacement(MaterialPageRoute(builder: (_) => AgentSessionScreen(session: second)));
+      await tester.pumpAndSettle();
+      expect(modes.last, contains('immersiveSticky'), reason: 'got $modes');
+    });
+
+    testWidgets('E26: typing slash with palette matches shows chrome; clearing re-hides', (tester) async {
+      const commands = [
+        AcpCommand(name: 'compact', description: 'Summarise the conversation', inputHint: 'what to keep'),
+        AcpCommand(name: 'review', description: 'Review the diff'),
+      ];
+      final session = FakeAgentSession(state: stateWith(commands: commands));
+      await pumpScreen(tester, session, size: const Size(892, 412));
+      await tester.pumpAndSettle();
+      expect(find.byType(SessionBar), findsNothing);
+      expect(tester.view.viewInsets.bottom, 0, reason: 'no keyboard in this test');
+      await tester.enterText(find.byType(TextField, skipOffstage: false), '/');
+      await tester.pump();
+      expect(find.textContaining('/compact', findRichText: true), findsOneWidget, reason: 'palette has matches');
+      expect(find.byType(SessionBar), findsOneWidget, reason: 'palette is an override');
+      await tester.enterText(find.byType(TextField, skipOffstage: false), '');
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(find.byType(SessionBar), findsNothing, reason: 'hidden again once the palette clears');
+    });
+  });
+
+  group('portrait', () {
+    const portrait = Size(412, 892);
+    const landscape = Size(892, 412);
+
+    bool shown(WidgetTester tester) =>
+        find.byType(SessionBar).evaluate().isNotEmpty && find.byType(TextField).evaluate().isNotEmpty;
+
+    Future<FakeAgentSession> openLong(WidgetTester tester, {int pairs = 150, Size size = portrait}) async {
+      final session = FakeAgentSession(state: stateWith(items: longItems(pairs)));
+      await pumpScreen(tester, session, size: size);
+      await tester.pumpAndSettle();
+      return session;
+    }
+
+    /// Drags the transcript by [dy] and lets the scroll come to rest.
+    Future<void> scrollBy(WidgetTester tester, double dy) async {
+      await tester.drag(find.byType(TranscriptView), Offset(0, dy));
+      await tester.pumpAndSettle();
+    }
+
+    double screenful(WidgetTester tester) => transcriptPosition(tester).viewportDimension;
+
+    testWidgets('E05: settling more than a screen up hides the bar and composer and grows the transcript', (
+      tester,
+    ) async {
+      await openLong(tester);
+      expect(shown(tester), isTrue);
+      final before = screenful(tester);
+      await scrollBy(tester, before * 2);
+      expect(transcriptPosition(tester).extentAfter, greaterThan(before));
+      expect(find.byType(SessionBar), findsNothing);
+      expect(find.byType(TextField), findsNothing);
+      expect(screenful(tester), greaterThan(before));
+    });
+
+    testWidgets('E06: scrolling back to within 120 px of the end shows the chrome again', (tester) async {
+      await openLong(tester);
+      await scrollBy(tester, screenful(tester) * 2);
+      expect(shown(tester), isFalse);
+      await scrollBy(tester, -screenful(tester) * 6);
+      expect(transcriptPosition(tester).extentAfter, lessThanOrEqualTo(120));
+      expect(shown(tester), isTrue);
+    });
+
+    testWidgets('E07: Jump to latest shows the chrome again', (tester) async {
+      await openLong(tester);
+      await scrollBy(tester, screenful(tester) * 2);
+      expect(shown(tester), isFalse);
+      await tester.tap(find.byTooltip('Jump to latest'));
+      await tester.pumpAndSettle();
+      expect(shown(tester), isTrue);
+    });
+
+    testWidgets('E08: settling half a screen up leaves the chrome shown', (tester) async {
+      await openLong(tester);
+      await scrollBy(tester, screenful(tester) * 0.5);
+      final position = transcriptPosition(tester);
+      expect(position.extentAfter, greaterThan(120));
+      expect(position.extentAfter, lessThan(position.viewportDimension));
+      expect(shown(tester), isTrue);
+    });
+
+    testWidgets('E09: following the end while the agent writes two screens more keeps the chrome', (tester) async {
+      final session = await openLong(tester, pairs: 20);
+      session.push(stateWith(items: longItems(80)));
+      await tester.pumpAndSettle();
+      expect(transcriptPosition(tester).extentAfter, lessThanOrEqualTo(120));
+      expect(shown(tester), isTrue);
+    });
+
+    testWidgets('E10: new rows arriving while away keep the chrome hidden', (tester) async {
+      final session = await openLong(tester);
+      await scrollBy(tester, screenful(tester) * 2);
+      expect(shown(tester), isFalse);
+      session.push(stateWith(items: longItems(170)));
+      await tester.pumpAndSettle();
+      expect(shown(tester), isFalse);
+    });
+
+    testWidgets('E11: a transcript shorter than a screen never hides the chrome', (tester) async {
+      await openLong(tester, pairs: 2);
+      await scrollBy(tester, 600);
+      expect(shown(tester), isTrue);
+    });
+
+    testWidgets('E15: rotating while away keeps hidden; scrolling to the end in landscape shows in portrait', (
+      tester,
+    ) async {
+      await openLong(tester);
+      await scrollBy(tester, screenful(tester) * 2);
+      expect(shown(tester), isFalse);
+      tester.view.physicalSize = landscape * 2;
+      await tester.pumpAndSettle();
+      expect(find.byType(SessionBar), findsNothing);
+      expect(find.byKey(const Key('chatChromePill')), findsOneWidget);
+      tester.view.physicalSize = portrait * 2;
+      await tester.pumpAndSettle();
+      expect(shown(tester), isFalse, reason: 'still away');
+      tester.view.physicalSize = landscape * 2;
+      await tester.pumpAndSettle();
+      await scrollBy(tester, -20000);
+      tester.view.physicalSize = portrait * 2;
+      await tester.pumpAndSettle();
+      expect(shown(tester), isTrue, reason: 'near latest after the landscape scroll');
+    });
+
+    testWidgets('E19: a sideways drag inside a wide code block never changes the chrome', (tester) async {
+      final session = FakeAgentSession(state: stateWith(items: [agentMsg('a0', 'Code:\n\n```\n${'x' * 400}\n```')]));
+      await pumpScreen(tester, session);
+      await tester.pumpAndSettle();
+      expect(shown(tester), isTrue);
+      await tester.drag(find.textContaining('xxxxxxxx', findRichText: true).first, const Offset(-300, 0));
+      await tester.pumpAndSettle();
+      expect(shown(tester), isTrue);
+    });
+
+    testWidgets('E20: hidden with a draft shows a dot that brings the chrome back; no draft, no dot', (tester) async {
+      await openLong(tester);
+      await scrollBy(tester, screenful(tester) * 2);
+      expect(find.byKey(const Key('chatDraftDot')), findsNothing, reason: 'empty draft');
+      await tester.enterText(find.byType(TextField, skipOffstage: false), 'half a thought');
+      await tester.pump();
+      expect(find.byKey(const Key('chatDraftDot')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('chatDraftDot')));
+      await tester.pumpAndSettle();
+      expect(shown(tester), isTrue);
+      expect(find.text('half a thought'), findsOneWidget);
+    });
+
+    testWidgets('E21: a toast shown while hidden sits inside the window', (tester) async {
+      await openLong(tester);
+      await scrollBy(tester, screenful(tester) * 2);
+      expect(shown(tester), isFalse);
+      Toaster.of(tester.element(find.byType(TranscriptView))).show('Copied');
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      final rect = tester.getRect(find.text('Copied'));
+      expect(rect.top, greaterThanOrEqualTo(0));
+      expect(rect.bottom, lessThanOrEqualTo(portrait.height));
+      // At the bottom edge, not lifted above the hidden composer.
+      expect(rect.bottom, greaterThan(portrait.height - 40), reason: '$rect');
+    });
+
+    testWidgets('E22: hiding keeps the text being read in place', (tester) async {
+      await openLong(tester);
+      final vp = screenful(tester);
+      final gesture = await tester.startGesture(tester.getCenter(find.byType(TranscriptView)));
+      for (var i = 0; i < 20; i++) {
+        await gesture.moveBy(Offset(0, vp * 0.1));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      // Hold still so the release carries no fling.
+      await tester.pump(const Duration(seconds: 1));
+      final center = tester.getCenter(find.byType(TranscriptView));
+      final row = find
+          .textContaining('message number', findRichText: true)
+          .evaluate()
+          .map((e) => (e, tester.getRect(find.byWidget(e.widget))))
+          .reduce((a, b) => (a.$2.center.dy - center.dy).abs() < (b.$2.center.dy - center.dy).abs() ? a : b);
+      final text = (row.$1.widget as RichText).text.toPlainText();
+      final before = row.$2.top;
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(shown(tester), isFalse);
+      final after = tester.getRect(find.textContaining(text, findRichText: true).first).top;
+      expect((after - before).abs(), lessThanOrEqualTo(2), reason: '"$text" moved from $before to $after');
+    });
+
+    testWidgets('E27: an agent swipe in portrait opens the next chat with its chrome shown', (tester) async {
+      tester.view.physicalSize = portrait * 2;
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.reset);
+      final first = FakeAgentSession(state: stateWith(items: longItems(150)));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: AgentSessionScreen(session: first),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await scrollBy(tester, screenful(tester) * 2);
+      expect(shown(tester), isFalse);
+      Navigator.of(tester.element(find.byType(AgentSessionScreen)))
+          .pushReplacement(MaterialPageRoute(builder: (_) => AgentSessionScreen(session: FakeAgentSession())));
+      await tester.pumpAndSettle();
+      expect(shown(tester), isTrue);
+    });
+
+    testWidgets('E28: a sideways drag across the transcript never hides the chrome', (tester) async {
+      await openLong(tester);
+      await tester.drag(find.byType(TranscriptView), const Offset(-300, 0));
+      await tester.pumpAndSettle();
+      expect(shown(tester), isTrue);
+    });
+    testWidgets('E29: an agent needing the terminal shows the hidden chrome and its strip', (tester) async {
+      final session = await openLong(tester);
+      await scrollBy(tester, screenful(tester) * 2);
+      expect(shown(tester), isFalse);
+      session.terminalNeeded = true;
+      session.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.byType(SessionBar), findsOneWidget);
+    });
+
+    testWidgets('E30: rotating at the latest message while the agent writes keeps following the end', (tester) async {
+      final session = await openLong(tester, pairs: 40);
+      expect(transcriptPosition(tester).extentAfter, lessThanOrEqualTo(8));
+      tester.view.physicalSize = landscape * 2;
+      await tester.pumpAndSettle();
+      expect(find.byType(SessionBar), findsNothing);
+      session.push(stateWith(items: longItems(60)));
+      await tester.pumpAndSettle();
+      expect(transcriptPosition(tester).extentAfter, lessThanOrEqualTo(8));
+      tester.view.physicalSize = portrait * 2;
+      await tester.pumpAndSettle();
+      session.push(stateWith(items: longItems(80)));
+      await tester.pumpAndSettle();
+      expect(transcriptPosition(tester).extentAfter, lessThanOrEqualTo(8));
+      expect(shown(tester), isTrue);
+    });
+
+    testWidgets('E31: a request answered in landscape at the latest message keeps following the end', (tester) async {
+      final session = FakeAgentSession(
+        state: stateWith(items: longItems(40), pending: [PendingPermission('p1', permissionRequest())]),
+      );
+      await pumpScreen(tester, session, size: landscape);
+      await tester.pumpAndSettle();
+      expect(find.byType(SessionBar), findsOneWidget);
+      session.push(stateWith(items: longItems(40)));
+      await tester.pumpAndSettle();
+      expect(find.byType(SessionBar), findsNothing);
+      session.push(stateWith(items: longItems(60)));
+      await tester.pumpAndSettle();
+      expect(transcriptPosition(tester).extentAfter, lessThanOrEqualTo(8));
+    });
+    testWidgets('E32: with TalkBack on, settling far up in portrait keeps the chrome', (tester) async {
+      tester.view.physicalSize = portrait * 2;
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.reset);
+      final session = FakeAgentSession(state: stateWith(items: longItems(150)));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          builder: (context, child) =>
+              MediaQuery(data: MediaQuery.of(context).copyWith(accessibleNavigation: true), child: child!),
+          home: AgentSessionScreen(session: session),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await scrollBy(tester, screenful(tester) * 2);
+      expect(transcriptPosition(tester).extentAfter, greaterThan(screenful(tester)));
+      expect(shown(tester), isTrue);
+    });
+  });
+}

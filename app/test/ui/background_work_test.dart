@@ -184,6 +184,9 @@ void main() {
       final session = idle();
       session.backgroundWork = work([task('bg_1'), task('bg_2')]);
       await pump(tester, session, size: const Size(800, 400));
+      // A phone on its side opens full screen (F22): bring the controls back.
+      await tester.tap(find.byKey(const Key('chatChromePill')));
+      await tester.pump();
       expect(find.text('2 jobs running'), findsOneWidget, reason: 'roomy: the strip');
       expect(find.text('2 jobs'), findsNothing);
 

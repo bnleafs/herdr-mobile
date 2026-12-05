@@ -800,6 +800,9 @@ void main() {
     testWidgets('leaves out the hint, the queue and the chips; the paperclip counts what goes along', (tester) async {
       final session = working();
       await pump(tester, session, picker: FakePicker()..gallery.add(photo()), size: const Size(892, 412));
+      // A phone on its side opens full screen (F22): bring the controls back.
+      await tester.tap(find.byKey(const Key('chatChromePill')));
+      await tester.pump();
       await attach(tester, 'Photo library');
       await focusField(tester);
       expect(find.text('Will be queued until the turn ends'), findsOneWidget);

@@ -152,6 +152,9 @@ void main() {
 
     testWidgets('left out in the compact layout: landscape with the keyboard up', (tester) async {
       await _pumpSession(tester, FakeAgentSession(), await _phrases(), size: const Size(892, 412));
+      // A phone on its side opens full screen (F22): bring the controls back.
+      await tester.tap(find.byKey(const Key('chatChromePill')));
+      await tester.pump();
       await tester.tap(find.byType(TextField).last);
       await _frames(tester, 2);
       expect(_chips(), findsWidgets, reason: 'landscape without a keyboard has room');

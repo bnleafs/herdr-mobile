@@ -57,6 +57,7 @@ import '../composer/command_model.dart';
 import '../composer/command_palette.dart';
 import '../composer/command_hint.dart';
 import '../composer/unknown_command.dart';
+import '../../../fork/chat_chrome/chat_chrome.dart' show ChatChrome, ChatChromeTranscript;
 import '../dictation/dictation_session.dart';
 
 /// The bottom region (palette, request, composer) never takes more than this
@@ -139,7 +140,7 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
   late final Widget _plan = PlanHeader(session: widget.session);
 
   /// Built again once, when [_resolveSinceLeft] has the divider's data.
-  late Widget _transcript = TranscriptView(session: widget.session);
+  late Widget _transcript = ChatChromeTranscript(child: TranscriptView(session: widget.session));
   late final Widget _bottom = _Bottom(
     palette: Column(
       mainAxisSize: MainAxisSize.min,
@@ -373,7 +374,11 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
     if (seen == null) return;
     final since = await seen.sinceLeft(widget.session.key, widget.session.state);
     if (!mounted || since == null) return;
-    setState(() => _transcript = TranscriptView(session: widget.session, sinceLeft: since));
+    setState(
+      () => _transcript = ChatChromeTranscript(
+        child: TranscriptView(session: widget.session, sinceLeft: since),
+      ),
+    );
   }
 
   /// A turn that ends while the person is looking is seen as it ends (and one
@@ -697,34 +702,66 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
         _input.selection = TextSelection.collapsed(offset: text.length);
         _focus.requestFocus();
       },
-      child: Scaffold(
-        backgroundColor: ds.bg,
-        body: Column(
-          children: [
-            SessionBar(session: widget.session, agent: widget.agent),
-            _LinkStrip(session: widget.session, agent: widget.agent),
-            Expanded(
-              // Shares are worked out when the area is laid out, not when it is
-              // built: the keyboard changes the area's height every frame of its
-              // animation, and nothing inside may rebuild for that.
-              child: CustomMultiChildLayout(
-                delegate: _SessionLayout(),
-                children: [
-                  LayoutId(id: _SessionLayout.plan, child: _plan),
-                  LayoutId(
-                    id: _SessionLayout.transcript,
-                    // A code block or a table that scrolls sideways keeps its
-                    // swipe: it is not a step to the next agent.
-                    child: switch (widget.agent) {
-                      final agent? => AgentSwipe(agent: agent, child: _transcript),
-                      null => _transcript,
-                    },
+      // F22: the chrome hides in landscape and while reading history; hidden
+      // pieces stay in the tree (Offstage keeps their state) and take no room.
+      child: ChatChrome(
+        session: widget.session,
+        input: _input,
+        commands: _commands,
+        builder: (context, hidden) => Scaffold(
+          backgroundColor: ds.bg,
+          // The bar and the composer keep clear of the system bars; hidden,
+          // the transcript does that itself.
+          body: SafeArea(
+            top: hidden,
+            bottom: hidden,
+            left: false,
+            right: false,
+            child: Column(
+              children: [
+                Offstage(
+                  offstage: hidden,
+                  child: SessionBar(session: widget.session, agent: widget.agent),
+                ),
+                Offstage(
+                  offstage: hidden,
+                  child: _LinkStrip(session: widget.session, agent: widget.agent),
+                ),
+                Expanded(
+                  // Shares are worked out when the area is laid out, not when it is
+                  // built: the keyboard changes the area's height every frame of its
+                  // animation, and nothing inside may rebuild for that.
+                  child: CustomMultiChildLayout(
+                    delegate: _SessionLayout(),
+                    children: [
+                      LayoutId(
+                        id: _SessionLayout.plan,
+                        child: Offstage(offstage: hidden, child: _plan),
+                      ),
+                      LayoutId(
+                        id: _SessionLayout.transcript,
+                        // A code block or a table that scrolls sideways keeps its
+                        // swipe: it is not a step to the next agent.
+                        child: switch (widget.agent) {
+                          final agent? => AgentSwipe(agent: agent, child: _transcript),
+                          null => _transcript,
+                        },
+                      ),
+                      LayoutId(
+                        id: _SessionLayout.bottom,
+                        // Tickers off: its toast shelf steps aside, so a toast
+                        // drops to the bottom edge instead of above nothing.
+                        child: TickerMode(
+                          enabled: !hidden,
+                          child: Offstage(offstage: hidden, child: _bottom),
+                        ),
+                      ),
+                    ],
                   ),
-                  LayoutId(id: _SessionLayout.bottom, child: _bottom),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

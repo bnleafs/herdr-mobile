@@ -510,6 +510,9 @@ void main() {
     testWidgets('left out in the compact layout: landscape with the keyboard up', (tester) async {
       final session = withOptions([modeOption('default'), modelOption]);
       await pumpScreen(tester, session, size: const Size(892, 412));
+      // A phone on its side opens full screen (F22): bring the controls back.
+      await tester.tap(find.byKey(const Key('chatChromePill')));
+      await tester.pump();
       expect(find.byType(AppChip), findsWidgets, reason: 'landscape without a keyboard has room');
       tester.view.viewInsets = const FakeViewPadding(bottom: 300);
       addTearDown(tester.view.resetViewInsets);

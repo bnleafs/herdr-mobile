@@ -1319,6 +1319,9 @@ void main() {
         state: stateWith(plan: plan, items: [for (var i = 0; i < 20; i++) agentMsg('a$i', 'message $i')]),
       );
       await pumpScreen(tester, session, size: const Size(640, 300));
+      // A phone on its side opens full screen (F22): bring the controls back.
+      await tester.tap(find.byKey(const Key('chatChromePill')));
+      await tester.pump();
       await tester.tap(find.textContaining('Plan', findRichText: true));
       await tester.pump(const Duration(milliseconds: 300));
       expect(tester.takeException(), isNull);

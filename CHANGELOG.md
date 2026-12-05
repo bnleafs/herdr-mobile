@@ -4,6 +4,15 @@ What changed for the person using herdr mobile, newest first. Versions follow
 `0.1.x` patch releases; each section is the release notes of its GitHub
 release.
 
+## [0.1.75] - 2026-12-06
+
+### Full screen moves smoothly
+
+The top bar and the message box now slide out of the way and back, in the
+chat and the terminal, instead of blinking in and out, and the text glides
+with them rather than jumping. On its side the phone keeps Android's own bars
+hidden the whole time, so showing the controls no longer shifts the screen.
+
 ## [0.1.74] - 2026-12-06
 
 ### Full screen works on more phones

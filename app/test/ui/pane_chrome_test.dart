@@ -159,6 +159,9 @@ void main() {
     testWidgets('a short screen gets a 52dp bar and keeps its buttons', (tester) async {
       final h = await _harness(['idle']);
       await _pump(tester, h, size: const Size(740, 360));
+      // F22: a phone on its side opens full screen; the pill brings the bar.
+      await tester.tap(find.byKey(const Key('chatChromePill')));
+      await tester.pump();
 
       expect(tester.takeException(), isNull);
       expect(tester.getSize(find.byType(PaneTopBar)).height, 52);

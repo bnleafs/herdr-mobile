@@ -124,23 +124,22 @@ void main() {
       }
     });
 
-    test('E04: position turns away past one screen and back only near latest', () {
+    test('E04: position is away exactly when the jump button shows', () {
       final position = ChatChromePosition();
       expect(position.away, isFalse);
-      // Half a screen above the end: nothing changes.
-      position.settle(400, 800);
+      // Within the chat's jump distance (120): not away.
+      position.settle(120, 120);
       expect(position.away, isFalse);
-      // More than one screen above the end: away.
-      position.settle(801, 800);
+      // Past it: away, however short the way up.
+      position.settle(121, 120);
       expect(position.away, isTrue);
-      // In between the thresholds: hysteresis keeps away.
-      position.settle(400, 800);
-      expect(position.away, isTrue);
-      // Near latest (<= 120): back.
-      position.settle(120, 800);
+      // Back within it: not away (no hysteresis, like the button).
+      position.settle(100, 120);
       expect(position.away, isFalse);
-      // In between while not away: still not away.
-      position.settle(400, 800);
+      // The terminal's jump distance (24).
+      position.settle(25, 24);
+      expect(position.away, isTrue);
+      position.reset();
       expect(position.away, isFalse);
     });
   });
@@ -219,7 +218,7 @@ void main() {
       );
       await pumpScreen(tester, session, size: const Size(412, 892));
       // Portrait while away would hide, but the pending request overrides.
-      await tester.drag(find.byType(TranscriptView), const Offset(0, 500));
+      await tester.drag(find.byType(TranscriptView), const Offset(0, 1500));
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle();
       expect(find.byType(SessionBar), findsOneWidget, reason: 'pending shows the chrome');
@@ -364,9 +363,7 @@ void main() {
 
     double screenful(WidgetTester tester) => transcriptPosition(tester).viewportDimension;
 
-    testWidgets('E05: settling more than a screen up hides the bar and composer and grows the transcript', (
-      tester,
-    ) async {
+    testWidgets('E05: settling far up hides the bar and composer and grows the transcript', (tester) async {
       await openLong(tester);
       expect(shown(tester), isTrue);
       final before = screenful(tester);
@@ -395,13 +392,30 @@ void main() {
       expect(shown(tester), isTrue);
     });
 
-    testWidgets('E08: settling half a screen up leaves the chrome shown', (tester) async {
+    testWidgets('E08: the chrome hides exactly where the jump button shows', (tester) async {
       await openLong(tester);
+      // A nudge within the jump distance: no button, the chrome stays.
+      await scrollBy(tester, 60);
+      expect(transcriptPosition(tester).extentAfter, lessThanOrEqualTo(120));
+      expect(shown(tester), isTrue);
+      // Half a screen up: past the jump distance, the chrome goes.
       await scrollBy(tester, screenful(tester) * 0.5);
       final position = transcriptPosition(tester);
       expect(position.extentAfter, greaterThan(120));
       expect(position.extentAfter, lessThan(position.viewportDimension));
-      expect(shown(tester), isTrue);
+      expect(shown(tester), isFalse);
+    });
+
+    testWidgets('E33: just past the jump distance the chrome hides, and never at the latest message', (tester) async {
+      await openLong(tester);
+      for (final dy in [130.0, 160.0, 200.0, 260.0]) {
+        await scrollBy(tester, -100000);
+        expect(shown(tester), isTrue);
+        await scrollBy(tester, dy);
+        final after = transcriptPosition(tester).extentAfter;
+        // Hidden exactly where the jump button shows, also right after hiding.
+        expect(shown(tester), after <= 120, reason: '$dy px drag, $after px from the end');
+      }
     });
 
     testWidgets('E09: following the end while the agent writes two screens more keeps the chrome', (tester) async {

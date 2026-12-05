@@ -1068,6 +1068,9 @@ void main() {
 
       tester.view.viewInsets = FakeViewPadding.zero;
       await tester.pump();
+      // F22: a phone on its side opens full screen; the pill brings the bar.
+      await tester.tap(find.byKey(const Key('chatChromePill')));
+      await tester.pump();
       expect(find.byTooltip('Back'), findsOneWidget);
       expect(find.byTooltip('Show keys'), findsNothing);
       await teardown(tester);
@@ -1413,6 +1416,9 @@ void main() {
         expect(find.byTooltip('Browse files'), findsNothing);
 
         tester.view.viewInsets = FakeViewPadding.zero;
+        await tester.pump();
+        // F22: a phone on its side opens full screen; the pill brings the bar.
+        await tester.tap(find.byKey(const Key('chatChromePill')));
         await tester.pump();
         expect(find.byTooltip('Browse files'), findsOneWidget);
         await teardown(tester);

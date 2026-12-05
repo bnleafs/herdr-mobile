@@ -57,7 +57,7 @@ import '../composer/command_model.dart';
 import '../composer/command_palette.dart';
 import '../composer/command_hint.dart';
 import '../composer/unknown_command.dart';
-import '../../../fork/chat_chrome/chat_chrome.dart' show ChatChrome, ChatChromeTranscript;
+import '../../../fork/chat_chrome/chat_chrome.dart' show ChatChrome, ChatChromeTranscript, ChromeView, chatJumpFrom;
 import '../dictation/dictation_session.dart';
 
 /// The bottom region (palette, request, composer) never takes more than this
@@ -140,7 +140,10 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
   late final Widget _plan = PlanHeader(session: widget.session);
 
   /// Built again once, when [_resolveSinceLeft] has the divider's data.
-  late Widget _transcript = ChatChromeTranscript(child: TranscriptView(session: widget.session));
+  late Widget _transcript = ChatChromeTranscript(
+    awayFrom: chatJumpFrom,
+    child: TranscriptView(session: widget.session),
+  );
   late final Widget _bottom = _Bottom(
     palette: Column(
       mainAxisSize: MainAxisSize.min,
@@ -376,6 +379,7 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
     if (!mounted || since == null) return;
     setState(
       () => _transcript = ChatChromeTranscript(
+        awayFrom: chatJumpFrom,
         child: TranscriptView(session: widget.session, sinceLeft: since),
       ),
     );
@@ -705,7 +709,18 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
       // F22: the chrome hides in landscape and while reading history; hidden
       // pieces stay in the tree (Offstage keeps their state) and take no room.
       child: ChatChrome(
-        session: widget.session,
+        view: ChromeView.chat,
+        watch: widget.session,
+        needs: () {
+          final s = widget.session;
+          // A cached copy can't be answered: it keeps nothing on screen.
+          final live = s.cachedAsOf == null;
+          return (
+            request: live && s.state.pending.isNotEmpty,
+            terminal: live && s.needsTerminal,
+            login: live && s.authNeeded != null,
+          );
+        },
         input: _input,
         commands: _commands,
         builder: (context, hidden) => Scaffold(

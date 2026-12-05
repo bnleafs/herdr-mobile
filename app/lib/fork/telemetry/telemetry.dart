@@ -164,6 +164,7 @@ class SentryTelemetrySink implements TelemetrySink {
         if (envelope.sessionMismatch != null) 'sessionMismatch': SentryAttribute.bool(envelope.sessionMismatch!),
         if (envelope.answerChars != null) 'answerChars': SentryAttribute.int(envelope.answerChars!),
         if (envelope.pollCount != null) 'pollCount': SentryAttribute.int(envelope.pollCount!),
+        if (envelope.chromeState != null) 'chromeState': SentryAttribute.string(envelope.chromeState!),
       };
 
       switch (level) {
@@ -227,6 +228,7 @@ class SentryTelemetrySink implements TelemetrySink {
             if (envelope.agentKind != null) 'agentKind': envelope.agentKind,
             if (envelope.answerChars != null) 'answerChars': envelope.answerChars,
             if (envelope.pollCount != null) 'pollCount': envelope.pollCount,
+            if (envelope.chromeState != null) 'chromeState': envelope.chromeState!,
           },
           timestamp: envelope.timestamp,
         ),
@@ -551,6 +553,7 @@ class ForkTelemetry {
     bool? incomplete,
     int? answerChars,
     int? pollCount,
+    String? chromeState,
   }) {
     if (!_enabled) return;
     final envelope = TelemetryEnvelope(
@@ -583,6 +586,7 @@ class ForkTelemetry {
       incomplete: incomplete,
       answerChars: answerChars,
       pollCount: pollCount,
+      chromeState: chromeState,
     );
 
     if (_queue.enqueue(envelope)) {

@@ -62,6 +62,8 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver {
   final _position = ChatChromePosition();
   bool _top = true;
   bool _inited = false;
+
+  /// Logged only (see [ChatChromeRules.hidden] for why it keeps nothing).
   bool _accessible = false;
 
   /// The content under this chrome, to keep its text in place when the
@@ -174,7 +176,6 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver {
     keyboard: _in.keyboard,
     palette: _in.palette,
     pending: _in.needs.request || _in.needs.terminal || _in.needs.login,
-    accessible: _accessible,
   );
 
   /// Full screen hides the system bars too, but only for the top route: a

@@ -6,8 +6,11 @@ class ChatChromeRules {
 
   /// Whether the chrome is hidden for the given state.
   ///
-  /// Overrides ([keyboard], [palette], [pending], [accessible]) force the
-  /// chrome to show in either orientation. In landscape the chrome is hidden
+  /// Overrides ([keyboard], [palette], [pending]) force the chrome to show in
+  /// either orientation. Not Flutter's accessible navigation: Android turns
+  /// it on for any service that reads the screen (a password manager, the
+  /// phone maker's helpers), not only TalkBack, and it kept the chrome on
+  /// Jaya's phone (0.1.73 diagnostics: `a11y=1` with TalkBack off). In landscape the chrome is hidden
   /// unless [revealed]. In portrait it follows [away].
   static bool hidden({
     required bool landscape,
@@ -16,17 +19,15 @@ class ChatChromeRules {
     required bool keyboard,
     required bool palette,
     required bool pending,
-    required bool accessible,
   }) {
-    if (keyboard || palette || pending || accessible) return false;
+    if (keyboard || palette || pending) return false;
     if (landscape) return !revealed;
     return away;
   }
 }
 
-/// Small state holder carrying the portrait hysteresis: away turns on only
-/// when [settle] sees `extentAfter > viewport`, and turns off only when it
-/// sees `extentAfter <= 120`. Values in between keep the current state.
+/// Whether the reader is away from the latest line, as of the last scroll
+/// that came to rest.
 class ChatChromePosition {
   bool _away = false;
 

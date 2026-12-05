@@ -59,7 +59,6 @@ void main() {
           keyboard: false,
           palette: false,
           pending: false,
-          accessible: false,
         ),
         isTrue,
       );
@@ -71,7 +70,6 @@ void main() {
           keyboard: false,
           palette: false,
           pending: false,
-          accessible: false,
         ),
         isFalse,
       );
@@ -86,7 +84,6 @@ void main() {
           keyboard: false,
           palette: false,
           pending: false,
-          accessible: false,
         ),
         isTrue,
       );
@@ -98,7 +95,6 @@ void main() {
           keyboard: false,
           palette: false,
           pending: false,
-          accessible: false,
         ),
         isFalse,
       );
@@ -106,7 +102,7 @@ void main() {
 
     test('E03: any override shows the chrome in either orientation', () {
       for (final landscape in [true, false]) {
-        for (final override in ['keyboard', 'palette', 'pending', 'accessible']) {
+        for (final override in ['keyboard', 'palette', 'pending']) {
           expect(
             ChatChromeRules.hidden(
               landscape: landscape,
@@ -115,7 +111,6 @@ void main() {
               keyboard: override == 'keyboard',
               palette: override == 'palette',
               pending: override == 'pending',
-              accessible: override == 'accessible',
             ),
             isFalse,
             reason: '$override in ${landscape ? 'landscape' : 'portrait'}',
@@ -231,7 +226,9 @@ void main() {
       expect(find.byType(SessionBar), findsNothing, reason: 'hidden again once resolved while away');
     });
 
-    testWidgets('E18: accessible navigation keeps the chrome shown in landscape and on an away drag', (tester) async {
+    testWidgets('E18: accessible navigation alone (any screen-reading service) keeps no chrome in landscape', (
+      tester,
+    ) async {
       await pumpScreen(tester, FakeAgentSession(), size: const Size(892, 412));
       await tester.pumpWidget(
         MaterialApp(
@@ -243,7 +240,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(SessionBar), findsOneWidget, reason: 'TalkBack overrides landscape hiding');
+      expect(find.byType(SessionBar), findsNothing, reason: 'Android sets it for any screen-reading service');
+      expect(find.byKey(const Key('chatChromePill')), findsOneWidget);
     });
 
     testWidgets('E23: popping a hidden landscape chat records edgeToEdge last', (tester) async {
@@ -591,7 +589,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(transcriptPosition(tester).extentAfter, lessThanOrEqualTo(8));
     });
-    testWidgets('E32: with TalkBack on, settling far up in portrait keeps the chrome', (tester) async {
+    testWidgets('E32: with accessible navigation on, settling far up in portrait still hides the chrome', (
+      tester,
+    ) async {
       tester.view.physicalSize = portrait * 2;
       tester.view.devicePixelRatio = 2;
       addTearDown(tester.view.reset);
@@ -606,8 +606,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       await scrollBy(tester, screenful(tester) * 2);
-      expect(transcriptPosition(tester).extentAfter, greaterThan(screenful(tester)));
-      expect(shown(tester), isTrue);
+      expect(transcriptPosition(tester).extentAfter, greaterThan(120));
+      expect(shown(tester), isFalse);
     });
   });
 }

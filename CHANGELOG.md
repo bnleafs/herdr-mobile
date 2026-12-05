@@ -4,6 +4,15 @@ What changed for the person using herdr mobile, newest first. Versions follow
 `0.1.x` patch releases; each section is the release notes of its GitHub
 release.
 
+## [0.1.74] - 2026-12-06
+
+### Full screen works on more phones
+
+On phones where any helper app reads the screen (a password manager, the
+phone maker's own helpers), the bars never went away: the app took that for
+TalkBack and kept them. Now only the keyboard, the command list, or the agent
+needing you keeps them.
+
 ## [0.1.73] - 2026-12-06
 
 ### Full screen in the terminal too

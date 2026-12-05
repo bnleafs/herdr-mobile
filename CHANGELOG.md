@@ -4,6 +4,24 @@ What changed for the person using herdr mobile, newest first. Versions follow
 `0.1.x` patch releases; each section is the release notes of its GitHub
 release.
 
+## [0.1.72] - 2026-12-05
+
+### Full screen for reading a chat
+
+Turn the phone on its side and a Claude chat fills the whole screen: the top
+bar, the message box and Android's own bars step aside. A faded button in
+the corner brings them back until you turn the phone again.
+
+Upright, the top bar and the message box slide out of the way while you read
+back through the history, and come back when you return to the latest
+message or tap Jump to latest.
+
+- They always come back when the keyboard is up, the command list is open,
+  or Claude asks for permission or needs you in the terminal.
+- A dot at the bottom edge means the message box holds unsent text; tap it
+  to get the box back.
+- Tablets and open foldables keep their bars in landscape.
+
 ## [0.1.71] - 2026-11-27
 
 ### Terminal Claude shows its real model and effort

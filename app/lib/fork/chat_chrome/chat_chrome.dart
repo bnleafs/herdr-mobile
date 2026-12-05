@@ -66,10 +66,6 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver {
   /// Logged only (see [ChatChromeRules.hidden] for why it keeps nothing).
   bool _accessible = false;
 
-  /// The content under this chrome, to keep its text in place when the
-  /// chrome comes or goes.
-  _ChatChromeTranscriptState? _transcript;
-
   @override
   void initState() {
     super.initState();
@@ -134,8 +130,8 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver {
   }
 
   /// Applies [change] and rebuilds only when something the screen shows
-  /// changed. When the chrome comes or goes, the content keeps the text
-  /// being read where it is on screen.
+  /// changed. The chrome slides ([ChromeSlide]); the content follows its
+  /// edges frame by frame, so nothing jumps.
   void _change(VoidCallback change, {String? because}) {
     final was = (hidden: _hidden, landscape: _in.landscape, draft: _in.draft, away: _position.away);
     change();
@@ -143,7 +139,6 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver {
     if (rotated) _revealed = false;
     final now = (hidden: _hidden, landscape: _in.landscape, draft: _in.draft, away: _position.away);
     if (now != was) {
-      if (now.hidden != was.hidden && !rotated) _transcript?.keepPlace();
       setState(() {});
       if (now.hidden != was.hidden) widget.onHidden?.call(now.hidden);
     }
@@ -178,10 +173,12 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver {
     pending: _in.needs.request || _in.needs.terminal || _in.needs.login,
   );
 
-  /// Full screen hides the system bars too, but only for the top route: a
-  /// screen pushed over this one gets them back.
+  /// A phone on its side keeps the system bars away for as long as it stays
+  /// so (the pill brings back only the screen's own chrome: the system bars
+  /// coming and going would shift the whole screen), but only for the top
+  /// route: a screen pushed over this one gets them back.
   void _syncSystemUi() {
-    final immersive = _top && _in.landscape && _hidden;
+    final immersive = _top && _in.landscape;
     if (immersive && _immersiveOwner != this) {
       _immersiveOwner = this;
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
@@ -221,11 +218,12 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver {
   }
 
   /// The content came to rest [distance] px from its latest line. Shown,
-  /// the chrome going would bring the latest line [below] px nearer (the
-  /// text kept in place): it goes only if the view is still past its jump
-  /// distance then, so it never hides where the jump button would not show.
-  void _settled(double distance, double awayFrom, double below) =>
-      _change(() => _position.settle(_hidden ? distance : distance - below, awayFrom), because: 'settle');
+  /// the chrome going would give the content [growth] px and bring the
+  /// latest line that much nearer: it goes only if the view is still past
+  /// its jump distance then, so it never hides where the jump button would
+  /// not show.
+  void _settled(double distance, double awayFrom, double growth) =>
+      _change(() => _position.settle(_hidden ? distance : distance - growth, awayFrom), because: 'settle');
 
   /// The pill or the draft dot: the chrome comes back (in landscape until the
   /// next rotation, in portrait until a scroll settles away again).
@@ -269,9 +267,6 @@ String chromeStateLine({required ChromeView view, required double shortSide, req
 const chatJumpFrom = 120.0;
 const terminalJumpFrom = 24.0;
 
-/// As near the latest line as the content still counts as there.
-const _atEnd = 8.0;
-
 /// Material's phone breakpoint: below it, the short side is a phone's.
 const _phoneShortSide = 600.0;
 
@@ -294,71 +289,20 @@ class ChatChromeTranscript extends StatefulWidget {
 }
 
 class _ChatChromeTranscriptState extends State<ChatChromeTranscript> {
-  _ChatChromeState? _chrome;
-  ScrollPosition? _list;
-  bool _shifting = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final chrome = context.findAncestorStateOfType<_ChatChromeState>();
-    if (chrome == _chrome) return;
-    if (_chrome?._transcript == this) _chrome!._transcript = null;
-    _chrome = chrome?.._transcript = this;
-  }
-
-  @override
-  void dispose() {
-    if (_chrome?._transcript == this) _chrome!._transcript = null;
-    super.dispose();
-  }
-
   /// How far the list is from its latest line: the end of a list that grows
   /// downwards, the start of a reversed one (the terminal's).
   static double _toLatest(ScrollMetrics m) => m.axisDirection == AxisDirection.up ? m.extentBefore : m.extentAfter;
 
-  /// The chrome is about to come or go (not with a rotation, which lays out
-  /// everything anew), which moves the list's edges: once laid out, scroll by
-  /// the same amount so the text stays put.
-  void keepPlace() {
-    final list = _list;
-    final box = context.findRenderObject();
-    // At the latest line the list follows it by itself; a shift would leave
-    // it short of the end and stop it following.
-    if (list == null || !list.hasContentDimensions || _toLatest(list) <= _atEnd) return;
-    if (box is! RenderBox || !box.hasSize) return;
-    // A list that grows downwards hangs from its top edge, a reversed one
-    // stands on its bottom edge.
-    final up = list.axisDirection == AxisDirection.up;
-    double edge(RenderBox b) => b.localToGlobal(up ? Offset(0, b.size.height) : Offset.zero).dy;
-    final before = edge(box);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !box.attached || !box.hasSize || !list.hasPixels) return;
-      final moved = edge(box) - before;
-      if (moved == 0) return;
-      // Our own move, not the reader's: it must not count as a settle.
-      _shifting = true;
-      try {
-        final target = up ? list.pixels - moved : list.pixels + moved;
-        list.jumpTo(target.clamp(list.minScrollExtent, list.maxScrollExtent));
-      } finally {
-        _shifting = false;
-      }
-    });
-  }
-
-  /// How far below the content the window's usable area goes: the chrome
-  /// under it (the composer, the keys), or nothing when it is away.
-  double _below() {
+  /// How much taller the content would be without the chrome: the window's
+  /// usable height less the content's own.
+  double _growth() {
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.hasSize) return 0;
     final view = View.of(context);
-    final height = view.physicalSize.height / view.devicePixelRatio;
-    final floor =
-        (view.viewInsets.bottom > view.padding.bottom ? view.viewInsets.bottom : view.padding.bottom) /
-        view.devicePixelRatio;
-    final bottom = box.localToGlobal(Offset(0, box.size.height)).dy;
-    return (height - floor - bottom).clamp(0, height);
+    final ratio = view.devicePixelRatio;
+    final height = view.physicalSize.height / ratio;
+    final floor = (view.viewInsets.bottom > view.padding.bottom ? view.viewInsets.bottom : view.padding.bottom) / ratio;
+    return (height - floor - view.padding.top / ratio - box.size.height).clamp(0, height);
   }
 
   bool _own(int depth, ScrollMetrics m) => depth == widget.depth && m.axis == Axis.vertical;
@@ -366,28 +310,138 @@ class _ChatChromeTranscriptState extends State<ChatChromeTranscript> {
   @override
   Widget build(BuildContext context) => NotificationListener<ScrollNotification>(
     onNotification: (n) {
-      if (_own(n.depth, n.metrics)) {
-        final scrollable = n.context == null ? null : Scrollable.maybeOf(n.context!);
-        if (scrollable != null) _list = scrollable.position;
-        if (n is ScrollEndNotification && !_shifting) {
-          // A reversed list (the terminal) stands on its bottom edge: the
-          // chrome under it going brings the latest line that much nearer.
-          // A list that grows downwards (the chat) keeps its distance from
-          // the end by itself.
-          final up = n.metrics.axisDirection == AxisDirection.up;
-          _chrome?._settled(_toLatest(n.metrics), widget.awayFrom, up ? _below() : 0);
-        }
+      if (n is ScrollEndNotification && _own(n.depth, n.metrics)) {
+        // The content grows into the chrome's room as it goes. A list that
+        // grows downwards (the chat) hangs from its top: the growth brings
+        // its end that much nearer. A reversed list (the terminal) stands on
+        // its bottom edge and keeps its distance from the latest line.
+        final up = n.metrics.axisDirection == AxisDirection.up;
+        context.findAncestorStateOfType<_ChatChromeState>()?._settled(
+          _toLatest(n.metrics),
+          widget.awayFrom,
+          up ? 0 : _growth(),
+        );
       }
       return false;
     },
-    child: NotificationListener<ScrollMetricsNotification>(
-      onNotification: (n) {
-        if (_own(n.depth, n.metrics)) _list = Scrollable.maybeOf(n.context)?.position;
-        return false;
-      },
-      child: widget.child,
+    child: widget.child,
+  );
+}
+
+/// F22: a piece of chrome that slides away instead of vanishing. Going, it
+/// shrinks towards its [edge] over [Motion.expand] (the screen's content
+/// grows into the room frame by frame) and then goes offstage, keeping its
+/// state; coming back, the other way. Under reduced motion it goes at once.
+class ChromeSlide extends StatefulWidget {
+  const ChromeSlide({super.key, required this.hidden, required this.edge, required this.child});
+
+  final bool hidden;
+
+  /// The screen edge it leaves by: [VerticalDirection.up] for a top bar.
+  final VerticalDirection edge;
+  final Widget child;
+
+  @override
+  State<ChromeSlide> createState() => _ChromeSlideState();
+}
+
+class _ChromeSlideState extends State<ChromeSlide> with SingleTickerProviderStateMixin {
+  /// 1 shown, 0 gone.
+  late final _shown = AnimationController(vsync: this, duration: Motion.expand, value: widget.hidden ? 0 : 1)
+    ..addStatusListener((_) => setState(() {}));
+  late final _curve = Motion.curved(_shown);
+
+  @override
+  void didUpdateWidget(ChromeSlide old) {
+    super.didUpdateWidget(old);
+    if (widget.hidden == old.hidden) return;
+    if (Motion.reduced(context)) {
+      _shown.value = widget.hidden ? 0 : 1;
+    } else if (widget.hidden) {
+      _shown.reverse();
+    } else {
+      _shown.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _shown.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Offstage(
+    offstage: _shown.isDismissed,
+    child: SizeTransition(
+      sizeFactor: _curve,
+      // A top bar keeps its lower edge in view as it goes (it slides up),
+      // a bottom one its upper edge.
+      alignment: widget.edge == VerticalDirection.up ? Alignment.bottomCenter : Alignment.topCenter,
+      child: IgnorePointer(
+        ignoring: widget.hidden,
+        child: ExcludeSemantics(excluding: widget.hidden, child: widget.child),
+      ),
     ),
   );
+}
+
+/// F22: the system bars' room around a screen's content, given while its
+/// chrome is away and taken back as it comes, in step with [ChromeSlide].
+class ChromeSafeArea extends StatefulWidget {
+  const ChromeSafeArea({super.key, required this.hidden, this.top = true, this.bottom = true, required this.child});
+
+  final bool hidden;
+  final bool top;
+  final bool bottom;
+  final Widget child;
+
+  @override
+  State<ChromeSafeArea> createState() => _ChromeSafeAreaState();
+}
+
+class _ChromeSafeAreaState extends State<ChromeSafeArea> with SingleTickerProviderStateMixin {
+  /// 1 chrome shown (no room given), 0 gone.
+  late final _shown = AnimationController(vsync: this, duration: Motion.expand, value: widget.hidden ? 0 : 1);
+  late final _curve = Motion.curved(_shown);
+
+  @override
+  void didUpdateWidget(ChromeSafeArea old) {
+    super.didUpdateWidget(old);
+    if (widget.hidden == old.hidden) return;
+    if (Motion.reduced(context)) {
+      _shown.value = widget.hidden ? 0 : 1;
+    } else if (widget.hidden) {
+      _shown.reverse();
+    } else {
+      _shown.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _shown.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final padding = MediaQuery.paddingOf(context);
+    return AnimatedBuilder(
+      animation: _curve,
+      builder: (context, child) {
+        final away = 1 - _curve.value;
+        return Padding(
+          padding: EdgeInsets.only(
+            top: widget.top ? padding.top * away : 0,
+            bottom: widget.bottom ? padding.bottom * away : 0,
+          ),
+          child: child,
+        );
+      },
+      child: widget.child,
+    );
+  }
 }
 
 /// What the rules read from the window, the screen and the composer.

@@ -194,7 +194,8 @@ void main() {
         position.jumpTo(position.pixels - 700);
         await tester.pump();
       }
-      await tester.pump();
+      // Past the slide of the chrome that reading history hides (F22).
+      await tester.pump(const Duration(milliseconds: 300));
       final seen = find.textContaining(RegExp(r'^question \d+$'), findRichText: true).first;
       final label = tester.widget<RichText>(seen).text.toPlainText();
       final before = tester.getTopLeft(seen);

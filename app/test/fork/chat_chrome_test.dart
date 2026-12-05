@@ -159,7 +159,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(SessionBar), findsOneWidget);
       expect(find.byType(TextField), findsOneWidget);
-      expect(modes.any((m) => m.contains('edgeToEdge')), isTrue, reason: 'got $modes');
+      // On its side the system bars stay away: their coming would shift the screen.
+      expect(modes.where((m) => m.contains('edgeToEdge')), isEmpty, reason: 'got $modes');
       // Drag to more than one screen above the end: landscape reveal holds.
       await tester.drag(find.byType(TranscriptView), const Offset(0, 500));
       await tester.pump(const Duration(milliseconds: 300));
@@ -404,16 +405,20 @@ void main() {
       expect(shown(tester), isFalse);
     });
 
-    testWidgets('E33: just past the jump distance the chrome hides, and never at the latest message', (tester) async {
+    testWidgets('E33: past the jump distance the chrome hides, and never at the latest message', (tester) async {
       await openLong(tester);
       for (final dy in [130.0, 160.0, 200.0, 260.0]) {
         await scrollBy(tester, -100000);
         expect(shown(tester), isTrue);
         await scrollBy(tester, dy);
         final after = transcriptPosition(tester).extentAfter;
-        // Hidden exactly where the jump button shows, also right after hiding.
-        expect(shown(tester), after <= 120, reason: '$dy px drag, $after px from the end');
+        // Never hidden where the jump button would not show, also once the
+        // transcript has grown into the bars' room.
+        if (!shown(tester)) expect(after, greaterThan(120), reason: '$dy px drag, $after px from the end');
       }
+      await scrollBy(tester, -100000);
+      await scrollBy(tester, 400);
+      expect(shown(tester), isFalse, reason: 'well past the jump distance');
     });
 
     testWidgets('E09: following the end while the agent writes two screens more keeps the chrome', (tester) async {
@@ -497,7 +502,7 @@ void main() {
       expect(rect.bottom, greaterThan(portrait.height - 40), reason: '$rect');
     });
 
-    testWidgets('E22: hiding keeps the text being read in place', (tester) async {
+    testWidgets('E22: hiding slides the bar away and the text glides, no frame jumps', (tester) async {
       await openLong(tester);
       final vp = screenful(tester);
       final gesture = await tester.startGesture(tester.getCenter(find.byType(TranscriptView)));
@@ -514,12 +519,21 @@ void main() {
           .map((e) => (e, tester.getRect(find.byWidget(e.widget))))
           .reduce((a, b) => (a.$2.center.dy - center.dy).abs() < (b.$2.center.dy - center.dy).abs() ? a : b);
       final text = (row.$1.widget as RichText).text.toPlainText();
-      final before = row.$2.top;
+      double top() => tester.getRect(find.textContaining(text, findRichText: true).first).top;
+      final tops = [top()];
       await gesture.up();
+      // Frame by frame through the slide: the text glides with the bar.
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        tops.add(top());
+      }
       await tester.pumpAndSettle();
       expect(shown(tester), isFalse);
-      final after = tester.getRect(find.textContaining(text, findRichText: true).first).top;
-      expect((after - before).abs(), lessThanOrEqualTo(2), reason: '"$text" moved from $before to $after');
+      final steps = [for (var i = 1; i < tops.length; i++) (tops[i] - tops[i - 1]).abs()];
+      final total = (tops.last - tops.first).abs();
+      expect(total, greaterThan(20), reason: 'the bar\'s room went to the text: $tops');
+      expect(steps.where((d) => d > 0.5).length, greaterThanOrEqualTo(4), reason: 'over several frames: $steps');
+      expect(steps.reduce((a, b) => a > b ? a : b), lessThan(total / 2), reason: 'no frame jumps: $steps');
     });
 
     testWidgets('E27: an agent swipe in portrait opens the next chat with its chrome shown', (tester) async {

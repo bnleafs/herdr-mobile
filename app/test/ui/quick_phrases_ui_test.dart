@@ -155,6 +155,7 @@ void main() {
       // A phone on its side opens full screen (F22): bring the controls back.
       await tester.tap(find.byKey(const Key('chatChromePill')));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300)); // past the chrome's slide
       await tester.tap(find.byType(TextField).last);
       await _frames(tester, 2);
       expect(_chips(), findsWidgets, reason: 'landscape without a keyboard has room');

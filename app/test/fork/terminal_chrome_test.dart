@@ -132,23 +132,31 @@ void main() {
     await _tearDown(tester, h);
   });
 
-  testWidgets('T04: the chrome coming back keeps the rows being read in place', (tester) async {
+  testWidgets('T04: the chrome slides back over several frames; the rows glide, never scroll', (tester) async {
     final h = await _harness();
     await _pump(tester, h);
     await tester.enterText(find.byType(TextField), 'half a thought');
     await _drag(tester, 300);
     expect(_shown(tester), isFalse);
-    final p1 = _rows(tester).pixels;
-    final b1 = tester.getBottomLeft(find.byType(TerminalView)).dy;
+    final pixels = _rows(tester).pixels;
+    double bottom() => tester.getBottomLeft(find.byType(TerminalView)).dy;
+    final bottoms = [bottom()];
 
-    // The draft dot brings the composer back, which lifts the terminal's
-    // bottom edge: the rows shift with it, so the text stays where it was.
+    // The draft dot brings the composer back; the terminal's bottom edge
+    // rises with it frame by frame, and the rows ride on it.
     await tester.tap(find.byKey(const Key('chatDraftDot')));
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      bottoms.add(bottom());
+    }
     await settle(tester);
     expect(_shown(tester), isTrue);
-    final b2 = tester.getBottomLeft(find.byType(TerminalView)).dy;
-    expect(b1 - b2, greaterThan(40));
-    expect(_rows(tester).pixels, moreOrLessEquals(p1 + (b1 - b2), epsilon: 0.5));
+    final steps = [for (var i = 1; i < bottoms.length; i++) (bottoms[i] - bottoms[i - 1]).abs()];
+    final total = (bottoms.last - bottoms.first).abs();
+    expect(total, greaterThan(40), reason: '$bottoms');
+    expect(steps.where((d) => d > 0.5).length, greaterThanOrEqualTo(4), reason: 'over several frames: $steps');
+    expect(steps.reduce((a, b) => a > b ? a : b), lessThan(total / 2), reason: 'no frame jumps: $steps');
+    expect(_rows(tester).pixels, pixels, reason: 'the list itself never jumps');
     await _tearDown(tester, h);
   });
 

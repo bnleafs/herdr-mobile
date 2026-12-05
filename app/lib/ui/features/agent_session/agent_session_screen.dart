@@ -57,7 +57,8 @@ import '../composer/command_model.dart';
 import '../composer/command_palette.dart';
 import '../composer/command_hint.dart';
 import '../composer/unknown_command.dart';
-import '../../../fork/chat_chrome/chat_chrome.dart' show ChatChrome, ChatChromeTranscript, ChromeView, chatJumpFrom;
+import '../../../fork/chat_chrome/chat_chrome.dart'
+    show ChatChrome, ChatChromeTranscript, ChromeSafeArea, ChromeSlide, ChromeView, chatJumpFrom;
 import '../dictation/dictation_session.dart';
 
 /// The bottom region (palette, request, composer) never takes more than this
@@ -707,7 +708,7 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
         _focus.requestFocus();
       },
       // F22: the chrome hides in landscape and while reading history; hidden
-      // pieces stay in the tree (Offstage keeps their state) and take no room.
+      // pieces slide away and stay in the tree (keeping their state).
       child: ChatChrome(
         view: ChromeView.chat,
         watch: widget.session,
@@ -727,19 +728,18 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
           backgroundColor: ds.bg,
           // The bar and the composer keep clear of the system bars; hidden,
           // the transcript does that itself.
-          body: SafeArea(
-            top: hidden,
-            bottom: hidden,
-            left: false,
-            right: false,
+          body: ChromeSafeArea(
+            hidden: hidden,
             child: Column(
               children: [
-                Offstage(
-                  offstage: hidden,
+                ChromeSlide(
+                  hidden: hidden,
+                  edge: VerticalDirection.up,
                   child: SessionBar(session: widget.session, agent: widget.agent),
                 ),
-                Offstage(
-                  offstage: hidden,
+                ChromeSlide(
+                  hidden: hidden,
+                  edge: VerticalDirection.up,
                   child: _LinkStrip(session: widget.session, agent: widget.agent),
                 ),
                 Expanded(
@@ -751,7 +751,7 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
                     children: [
                       LayoutId(
                         id: _SessionLayout.plan,
-                        child: Offstage(offstage: hidden, child: _plan),
+                        child: ChromeSlide(hidden: hidden, edge: VerticalDirection.up, child: _plan),
                       ),
                       LayoutId(
                         id: _SessionLayout.transcript,
@@ -766,9 +766,10 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
                         id: _SessionLayout.bottom,
                         // Tickers off: its toast shelf steps aside, so a toast
                         // drops to the bottom edge instead of above nothing.
-                        child: TickerMode(
-                          enabled: !hidden,
-                          child: Offstage(offstage: hidden, child: _bottom),
+                        child: ChromeSlide(
+                          hidden: hidden,
+                          edge: VerticalDirection.down,
+                          child: TickerMode(enabled: !hidden, child: _bottom),
                         ),
                       ),
                     ],

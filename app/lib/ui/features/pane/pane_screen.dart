@@ -38,7 +38,7 @@ import '../attach/attach_kit.dart';
 import '../composer/composer_frame.dart';
 import '../../../fork/aside/aside_sheet.dart' show showAsideSheet;
 import '../../../fork/chat_chrome/chat_chrome.dart'
-    show ChatChrome, ChatChromeTranscript, ChromeNeeds, ChromeView, terminalJumpFrom;
+    show ChatChrome, ChatChromeTranscript, ChromeNeeds, ChromeSafeArea, ChromeSlide, ChromeView, terminalJumpFrom;
 import '../create/new_agent_session_screen.dart' show openNewAgentSession;
 import '../create/session_prefill.dart' show SessionPrefill;
 import '../create/management_sheets.dart' show confirmClosePane;
@@ -301,7 +301,7 @@ class _PaneScreenState extends State<PaneScreen> {
 /// The chrome above the pane: the one slim bar ([PaneTopBar]). Landscape with
 /// the keyboard up ([compactLayout]): none, only the terminal and composer fit.
 ///
-/// F22: while the page hides its chrome ([hidden]), the bar is offstage too,
+/// F22: while the page hides its chrome ([hidden]), the bar slides away too,
 /// kept alive for when it comes back.
 class _Chrome extends StatelessWidget {
   const _Chrome({required this.hidden, required this.bar});
@@ -314,7 +314,7 @@ class _Chrome extends StatelessWidget {
       ? const SizedBox.shrink()
       : ValueListenableBuilder(
           valueListenable: hidden,
-          builder: (context, hidden, bar) => Offstage(offstage: hidden, child: bar),
+          builder: (context, hidden, bar) => ChromeSlide(hidden: hidden, edge: VerticalDirection.up, child: bar!),
           child: bar,
         );
 }
@@ -795,7 +795,6 @@ class _PaneLayout extends StatelessWidget {
   Widget build(BuildContext context) {
     final compact = compactLayout(context);
     final top = MediaQuery.paddingOf(context).top;
-    final bottom = MediaQuery.paddingOf(context).bottom;
     // A phone on its side: no docked answers, a question and its chips
     // would leave the terminal a few rows.
     final short = AppTopBar.isShort(context);
@@ -803,24 +802,25 @@ class _PaneLayout extends StatelessWidget {
       children: [
         banner,
         Expanded(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              Gap.lg,
-              compact || hidden ? top + Gap.xs : Gap.xs,
-              Gap.lg,
-              hidden ? bottom + Gap.xs : (compact ? Gap.xs : Gap.sm),
+          // F22: hidden, the terminal takes the system bars' room back from
+          // its chrome as that slides away.
+          child: ChromeSafeArea(
+            hidden: hidden,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(Gap.lg, compact ? top + Gap.xs : Gap.xs, Gap.lg, compact ? Gap.xs : Gap.sm),
+              child: terminal,
             ),
-            child: terminal,
           ),
         ),
         // Toasts stand above all of this (the keys and the composer), not
         // over it.
-        // Hidden, it stays alive offstage; off tickers, its shelf lets toasts
-        // drop to the screen's edge.
-        TickerMode(
-          enabled: !hidden,
-          child: Offstage(
-            offstage: hidden,
+        // Hidden, it slides away and stays alive offstage; off tickers, its
+        // shelf lets toasts drop to the screen's edge.
+        ChromeSlide(
+          hidden: hidden,
+          edge: VerticalDirection.down,
+          child: TickerMode(
+            enabled: !hidden,
             child: ToastShelf(
               aboveKeyboard: true,
               child: Column(

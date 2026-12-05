@@ -1071,6 +1071,7 @@ void main() {
       // F22: a phone on its side opens full screen; the pill brings the bar.
       await tester.tap(find.byKey(const Key('chatChromePill')));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300)); // past the chrome's slide
       expect(find.byTooltip('Back'), findsOneWidget);
       expect(find.byTooltip('Show keys'), findsNothing);
       await teardown(tester);
@@ -1420,6 +1421,7 @@ void main() {
         // F22: a phone on its side opens full screen; the pill brings the bar.
         await tester.tap(find.byKey(const Key('chatChromePill')));
         await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300)); // past the chrome's slide
         expect(find.byTooltip('Browse files'), findsOneWidget);
         await teardown(tester);
       });

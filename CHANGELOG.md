@@ -4,6 +4,20 @@ What changed for the person using herdr mobile, newest first. Versions follow
 `0.1.x` patch releases; each section is the release notes of its GitHub
 release.
 
+## [0.1.73] - 2026-12-06
+
+### Full screen in the terminal too
+
+The terminal view now steps aside the same way as the chat: on its side it
+fills the screen with a faded button to bring the bars back, and upright the
+top bar, keys and message box go while you read back through the output.
+
+- Upright, both views now hide their bars exactly when the "Jump to latest"
+  button shows, not only after a full screen of scrolling.
+- A question in the answer dock, or an agent waiting on you, keeps them.
+- Each time the bars change, the app logs which signals kept or hid them
+  (no message text), to find out why they stay on some phones.
+
 ## [0.1.72] - 2026-12-05
 
 ### Full screen for reading a chat

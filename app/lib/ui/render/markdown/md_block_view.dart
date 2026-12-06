@@ -30,6 +30,10 @@ double mdBlockGap(MdBlock? previous, MdBlock next) => switch ((previous, next)) 
 /// tables use the whole width.
 const _readingWidth = 560.0;
 
+/// Fork (F24): a screen whose short side is under this is a phone (Material's
+/// breakpoint, as in `chat_chrome.dart`); on its side, text uses the full width.
+const _phoneShortSide = 600.0;
+
 /// One block of a document: a paragraph, heading, list, quote, alert, rule,
 /// table or code block, drawn from the [MdDocument] model with `Text.rich`
 /// paragraphs (selection and semantics come with them).
@@ -107,6 +111,8 @@ class _MdDocumentViewState extends State<MdDocumentView> {
 /// wider screen gets an `Align` that loosens it and a box of the cap's width.
 /// On a phone in portrait the child is returned as it is.
 Widget _capped(BuildContext context, Widget child) {
+  // Fork (F24): no reading column on a phone, so landscape is not half empty.
+  if (MediaQuery.sizeOf(context).shortestSide < _phoneShortSide) return child;
   final scale = MediaQuery.textScalerOf(context).scale(15) / 15;
   final cap = _readingWidth * scale;
   return LayoutBuilder(

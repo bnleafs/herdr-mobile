@@ -2,6 +2,11 @@
 /// one unbroken run, before the hidden chrome starts coming in with it.
 const chatShowAfter = 64.0;
 
+/// How far a finger that is bringing the chrome in may slip back (a finger
+/// lifting often moves a few px the other way) before the chrome turns and
+/// goes with it.
+const chatTurnSlop = 8.0;
+
 /// Pure rules for when the chat's chrome (session bar, link strip, plan,
 /// bottom region) is hidden. No widgets, no Flutter bindings beyond
 /// [foundation].
@@ -51,6 +56,7 @@ class ChatChromePosition {
   /// line has gone, and which way it last moved the chrome (true in, false
   /// out, null not at all).
   double _towards = 0;
+  double _slip = 0;
   bool? _cameIn;
 
   bool get away => _away;
@@ -62,6 +68,7 @@ class ChatChromePosition {
   /// A finger starts a scroll.
   void start() {
     _towards = 0;
+    _slip = 0;
     _cameIn = null;
   }
 
@@ -75,10 +82,20 @@ class ChatChromePosition {
     if (away > 0) {
       _towards = 0;
       if (distance <= awayFrom) return 0;
+      if (_cameIn == true) {
+        // Bringing it in: a slip back of a few px neither turns it nor
+        // moves it; past that, only the part beyond the slop.
+        final before = _slip;
+        _slip += away;
+        if (_slip <= chatTurnSlop) return 0;
+        _cameIn = false;
+        return -(_slip - (before > chatTurnSlop ? before : chatTurnSlop));
+      }
       _cameIn = false;
       return -away;
     }
     if (away < 0) {
+      _slip = 0;
       final before = _towards;
       _towards -= away;
       if (distance <= awayFrom) {

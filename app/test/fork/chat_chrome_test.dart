@@ -223,6 +223,25 @@ void main() {
     });
   });
 
+  group('turn slop', () {
+    test('E49: bringing the chrome in, a slip back under the slop keeps it coming; past it, it turns', () {
+      final p = ChatChromePosition();
+      p.settle(2000, 120);
+      p.start();
+      expect(p.scroll(-100, 1900, 120), closeTo(36, 0.01), reason: 'past the 64 px dead zone');
+      expect(p.scroll(3, 1903, 120), 0, reason: 'a finger lifting slips back');
+      expect(p.scroll(4, 1907, 120), 0, reason: 'still within 8 px');
+      p.settle(1907, 120);
+      expect(p.back, isTrue, reason: 'it rests the way it was going');
+      p.start();
+      expect(p.scroll(-100, 1807, 120), closeTo(36, 0.01));
+      expect(p.scroll(6, 1813, 120), 0);
+      expect(p.scroll(6, 1819, 120), closeTo(-4, 0.01), reason: 'only the part past the slop');
+      p.settle(1819, 120);
+      expect(p.back, isFalse, reason: 'turned: it goes');
+    });
+  });
+
   group('screen', () {
     testWidgets('E12: opening in landscape hides chrome, records immersiveSticky, shows pill', (tester) async {
       final modes = recordSystemUi(tester);

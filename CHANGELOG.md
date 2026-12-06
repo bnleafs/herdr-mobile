@@ -4,6 +4,19 @@ What changed for the person using herdr mobile, newest first. Versions follow
 `0.1.x` patch releases; each section is the release notes of its GitHub
 release.
 
+## [0.1.77] - 2026-12-06
+
+### Scroll down to bring the message box back
+
+Reading back through a chat, you no longer have to go all the way to the
+latest message to reply: scroll down a little (about a thumb's nudge) and the
+top bar and message box come back with your finger, and stay. Scrolling up
+again puts them away. A small shake of the finger never brings them.
+
+- On a phone held sideways, messages now use the whole width of the screen
+  instead of stopping two thirds of the way across. Tablets keep a reading
+  column.
+
 ## [0.1.76] - 2026-12-06
 
 ### Full screen follows your finger

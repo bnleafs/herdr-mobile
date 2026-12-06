@@ -158,66 +158,75 @@ void main() {
       expect(hidden(landscape: true, away: true, back: true), isTrue, reason: 'landscape: only the pill');
     });
 
-    test('E45: the chrome comes back only after an unbroken run of the dead zone, and rests that way', () {
-      final position = ChatChromePosition();
-      position.settle(2000, 120);
-      expect(position.away, isTrue);
-      expect(position.back, isFalse);
-      // Far up: back towards the latest line, the dead zone first.
-      position.start();
-      expect(position.scroll(-40, 1960, 120), 0);
-      expect(position.scroll(-20, 1940, 120), 0);
-      // Crossing it: only the part past it.
-      expect(position.scroll(-10, 1930, 120), 6);
-      expect(position.scroll(-4, 1926, 120), 4);
-      // Nothing settled yet: the rules still see the last rest.
-      expect(position.back, isFalse);
-      position.settle(1926, 120);
-      expect(position.back, isTrue, reason: 'rests the way it came: in, though far up');
-      expect(position.away, isTrue);
-      // A later nudge that never moves the chrome keeps it.
-      position.start();
-      expect(position.scroll(-10, 1916, 120), 0);
-      position.settle(1916, 120);
-      expect(position.back, isTrue);
-      // Away again past the jump distance: it goes one to one, and stays gone.
-      position.start();
-      expect(position.scroll(5, 1921, 120), -5);
-      position.settle(1921, 120);
-      expect(position.back, isFalse);
-    });
+    /// Frame times 16 ms apart.
+    Duration frame(int i) => Duration(milliseconds: 16 * i);
 
-    test('E46: any move away starts the dead zone again, so a wobble never brings the chrome', () {
+    test('E45: a scroll back slower than the show speed never brings the chrome, however far', () {
       final position = ChatChromePosition();
-      position.settle(2000, 120);
+      position.settle(5000, 120);
       position.start();
-      var d = 2000.0;
-      for (var round = 0; round < 10; round++) {
-        d -= 50;
-        expect(position.scroll(-50, d, 120), 0, reason: 'round $round back');
-        d += 2;
-        expect(position.scroll(2, d, 120), -2, reason: 'round $round away');
+      var d = 5000.0;
+      // 4 px a frame: 250 px/s, for 1000 px.
+      for (var i = 0; i < 250; i++) {
+        d -= 4;
+        expect(position.scroll(-4, d, 120, frame(i)), 0, reason: 'frame $i');
       }
       position.settle(d, 120);
       expect(position.back, isFalse);
+      expect(position.away, isTrue);
     });
 
-    test('E47: within the jump distance coming back follows at once; resting there clears back', () {
+    test('E46: faster than the show speed it comes one to one from there, and rests in', () {
       final position = ChatChromePosition();
+      position.settle(5000, 120);
+      position.start();
+      // 40 px a frame: 2500 px/s. One frame alone is 400 px/s over the window.
+      expect(position.scroll(-40, 4960, 120, frame(0)), 0);
+      expect(position.scroll(-40, 4920, 120, frame(1)), 40, reason: '80 px in the window: 800 px/s');
+      // Coming in, slowing down keeps it coming one to one.
+      expect(position.scroll(-4, 4916, 120, frame(2)), 4);
+      expect(position.back, isFalse, reason: 'nothing settled yet');
+      position.settle(4916, 120);
+      expect(position.back, isTrue, reason: 'rests the way it came: in, though far up');
+      // A later slow nudge never moves it and keeps it.
+      position.start();
+      expect(position.scroll(-4, 4912, 120, frame(10)), 0);
+      position.settle(4912, 120);
+      expect(position.back, isTrue);
+      // Away again past the jump distance: it goes one to one, and stays gone.
+      position.start();
+      expect(position.scroll(5, 4917, 120, frame(20)), -5);
+      position.settle(4917, 120);
+      expect(position.back, isFalse);
+    });
+
+    test('E47: old moves fall out of the window, and a move away empties it', () {
+      final position = ChatChromePosition();
+      position.settle(5000, 120);
+      position.start();
+      // 60 px, then 30 px 100 ms later: the 60 has left the window.
+      expect(position.scroll(-60, 4940, 120, frame(0)), 0);
+      expect(position.scroll(-30, 4910, 120, const Duration(milliseconds: 100)), 0);
+      // 60 px, a move away, then 30 px in the same window: the 60 is gone.
+      expect(position.scroll(-60, 4850, 120, const Duration(milliseconds: 200)), 0);
+      expect(position.scroll(1, 4851, 120, const Duration(milliseconds: 210)), -1);
+      expect(position.scroll(-30, 4821, 120, const Duration(milliseconds: 220)), 0);
+      position.settle(4821, 120);
+      expect(position.back, isFalse);
+      // Within the jump distance coming back follows at once; resting there clears back.
       position.settle(150, 120);
       position.start();
-      expect(position.scroll(-20, 130, 120), 0, reason: 'past the line, inside the dead zone');
-      expect(position.scroll(-20, 110, 120), 20, reason: 'within the line: one to one');
-      position.settle(110, 120);
+      expect(position.scroll(-4, 146, 120, frame(30)), 0, reason: 'past the line, slow');
+      expect(position.scroll(-30, 116, 120, frame(31)), 30, reason: 'within the line: one to one');
+      position.settle(116, 120);
       expect(position.away, isFalse);
       expect(position.back, isFalse);
-      // A fling's one big step past the dead zone, far up.
+      // One lone big move (a fling's step) counts on its own.
       position.settle(3000, 120);
       position.start();
-      expect(position.scroll(-200, 2800, 120), 200 - chatShowAfter);
+      expect(position.scroll(-200, 2800, 120, frame(40)), 200);
       position.settle(2500, 120);
       expect(position.back, isTrue);
-      // The draft dot and a turn of the phone forget it.
       position.forgetBack();
       expect(position.back, isFalse);
     });
@@ -228,15 +237,19 @@ void main() {
       final p = ChatChromePosition();
       p.settle(2000, 120);
       p.start();
-      expect(p.scroll(-100, 1900, 120), closeTo(36, 0.01), reason: 'past the 64 px dead zone');
-      expect(p.scroll(3, 1903, 120), 0, reason: 'a finger lifting slips back');
-      expect(p.scroll(4, 1907, 120), 0, reason: 'still within 8 px');
+      expect(p.scroll(-100, 1900, 120, Duration.zero), closeTo(100, 0.01), reason: 'fast: 100 px in one frame');
+      expect(p.scroll(3, 1903, 120, const Duration(milliseconds: 16)), 0, reason: 'a finger lifting slips back');
+      expect(p.scroll(4, 1907, 120, const Duration(milliseconds: 32)), 0, reason: 'still within 8 px');
       p.settle(1907, 120);
       expect(p.back, isTrue, reason: 'it rests the way it was going');
       p.start();
-      expect(p.scroll(-100, 1807, 120), closeTo(36, 0.01));
-      expect(p.scroll(6, 1813, 120), 0);
-      expect(p.scroll(6, 1819, 120), closeTo(-4, 0.01), reason: 'only the part past the slop');
+      expect(p.scroll(-100, 1807, 120, const Duration(seconds: 1)), closeTo(100, 0.01));
+      expect(p.scroll(6, 1813, 120, const Duration(milliseconds: 1016)), 0);
+      expect(
+        p.scroll(6, 1819, 120, const Duration(milliseconds: 1032)),
+        closeTo(-4, 0.01),
+        reason: 'only the part past the slop',
+      );
       p.settle(1819, 120);
       expect(p.back, isFalse, reason: 'turned: it goes');
     });
@@ -779,15 +792,10 @@ void main() {
       expect(shown(tester), isFalse);
     });
 
-    testWidgets('E37: just past the line, scrolling slowly back brings the bar in with the finger at the line', (
-      tester,
-    ) async {
+    testWidgets('E37: scrolling slowly back to the latest line brings the bar in with the finger', (tester) async {
       await openLong(tester);
-      await scrollBy(tester, 200);
+      await scrollBy(tester, 500);
       expect(shown(tester), isFalse);
-      final position = transcriptPosition(tester);
-      // The line comes before the dead zone runs out.
-      expect(position.extentAfter - 120, lessThan(chatShowAfter));
       final gesture = await tester.startGesture(tester.getCenter(find.byType(TranscriptView)));
       await gesture.moveBy(const Offset(0, -30));
       await tester.pump(const Duration(milliseconds: 16));
@@ -797,9 +805,9 @@ void main() {
         await gesture.moveBy(const Offset(0, -4));
         await tester.pump(const Duration(milliseconds: 16));
         final now = barTop(tester);
-        if (now != null && (last == null || now > last + 0.01)) {
-          if (moving == 0) expect(position.extentAfter, lessThanOrEqualTo(120 + 4), reason: 'starts at the line');
-          if (last != null && now < 0) expect(now - last, moreOrLessEquals(4, epsilon: 0.5), reason: 'step $i');
+        if (now != null && last != null && now > last + 0.01) {
+          expect(transcriptPosition(tester).extentAfter, lessThanOrEqualTo(120 + 200), reason: 'near the line');
+          if (now < 0) expect(now - last, moreOrLessEquals(4, epsilon: 0.5), reason: 'step $i');
           moving++;
         }
         last = now;
@@ -830,8 +838,13 @@ void main() {
     });
 
     /// Far up in history with the chrome hidden: [screens] screens from the end.
+    /// How far the floating bar travels to go, measured at the last [farUp]
+    /// while it was shown (no plan in these chats).
+    var travel = 0.0;
+
     Future<FakeAgentSession> farUp(WidgetTester tester, {double screens = 4}) async {
       final session = await openLong(tester);
+      travel = tester.getSize(find.ancestor(of: find.byType(SessionBar), matching: find.byType(LayoutId)).first).height;
       await scrollBy(tester, screenful(tester) * screens);
       expect(shown(tester), isFalse);
       expect(transcriptPosition(tester).extentAfter, greaterThan(screenful(tester) * 2));
@@ -858,50 +871,63 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('E39: far up, a drag back shorter than the dead zone keeps the chrome hidden', (tester) async {
-      await farUp(tester);
-      final position = transcriptPosition(tester);
-      final from = position.pixels;
-      final gesture = await dragBack(tester);
-      for (var i = 0; i < 6; i++) {
-        await gesture.moveBy(const Offset(0, -4));
-        await tester.pump(const Duration(milliseconds: 16));
-        expect(barTop(tester), isNull, reason: 'step $i');
-      }
-      expect(position.pixels - from, lessThan(chatShowAfter));
-      await release(tester, gesture);
-      expect(shown(tester), isFalse);
-    });
-
-    testWidgets('E40: far up, a drag back past the dead zone brings the chrome in one to one, and it stays', (
+    testWidgets('E39: far up, a slow drag back of 400 px (250 px/s) keeps the chrome hidden through release', (
       tester,
     ) async {
       await farUp(tester);
       final position = transcriptPosition(tester);
       final from = position.pixels;
       final gesture = await dragBack(tester);
-      double? last = barTop(tester);
-      var moving = 0;
-      for (var i = 0; i < 120; i++) {
+      for (var i = 0; i < 100; i++) {
         await gesture.moveBy(const Offset(0, -4));
         await tester.pump(const Duration(milliseconds: 16));
+        expect(barTop(tester), isNull, reason: 'step $i: a reader scrolling slowly keeps full screen');
+      }
+      expect(position.pixels - from, greaterThan(390));
+      await release(tester, gesture);
+      expect(shown(tester), isFalse);
+    });
+
+    /// Steps of [step] px a frame towards the latest line until the bar is
+    /// all the way in: it must start within [startBy] steps and then move one
+    /// to one with each step.
+    Future<void> expectComesInFast(
+      WidgetTester tester,
+      TestGesture gesture, {
+      double step = 40,
+      int startBy = 3,
+    }) async {
+      double? last = barTop(tester);
+      expect(last, isNull);
+      var moving = 0;
+      for (var i = 0; i < 30; i++) {
+        await gesture.moveBy(Offset(0, -step));
+        await tester.pump(const Duration(milliseconds: 16));
         final now = barTop(tester);
-        final travelled = position.pixels - from;
         if (now == null) {
-          expect(travelled, lessThanOrEqualTo(chatShowAfter + 0.01), reason: 'step $i: hidden inside the dead zone');
+          expect(i, lessThan(startBy), reason: 'step $i: a fast scroll back brings it at once');
         } else if (last == null) {
-          expect(travelled, greaterThan(chatShowAfter), reason: 'starts only past the dead zone');
-          expect(travelled, lessThanOrEqualTo(chatShowAfter + 4.01), reason: 'starts right after it');
+          expect(now, moreOrLessEquals(-travel + step, epsilon: 0.5), reason: 'the first step in is a whole step');
           moving++;
-        } else if (now > last + 0.01) {
-          if (now < 0) expect(now - last, moreOrLessEquals(4, epsilon: 0.5), reason: 'step $i: one to one');
+        } else if (last < 0) {
+          final want = (-last).clamp(0.0, step);
+          expect(now - last, moreOrLessEquals(want, epsilon: 0.5), reason: 'step $i: one to one');
           moving++;
         }
         last = now;
         if (now != null && now >= 0) break;
       }
-      expect(moving, greaterThan(5));
+      expect(moving, greaterThan(1));
       expect(barTop(tester), moreOrLessEquals(0, epsilon: 0.01), reason: 'all the way in under the finger');
+    }
+
+    testWidgets('E40: far up, a fast drag back (2500 px/s) brings the chrome in one to one, and it stays', (
+      tester,
+    ) async {
+      await farUp(tester, screens: 6);
+      final position = transcriptPosition(tester);
+      final gesture = await dragBack(tester);
+      await expectComesInFast(tester, gesture);
       await release(tester, gesture);
       expect(shown(tester), isTrue, reason: 'stays shown far from the latest line');
       expect(position.extentAfter, greaterThan(screenful(tester)));
@@ -909,6 +935,20 @@ void main() {
       await tester.tap(find.byType(TextField));
       await tester.pump();
       expect(tester.widget<TextField>(find.byType(TextField)).focusNode?.hasFocus, isTrue);
+    });
+
+    testWidgets('E50: a slow drag back, then a fast burst, shows the chrome from the burst', (tester) async {
+      await farUp(tester, screens: 6);
+      final gesture = await dragBack(tester);
+      for (var i = 0; i < 50; i++) {
+        await gesture.moveBy(const Offset(0, -4));
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(barTop(tester), isNull, reason: 'slow step $i');
+      }
+      await expectComesInFast(tester, gesture);
+      await release(tester, gesture);
+      expect(shown(tester), isTrue);
+      expect(transcriptPosition(tester).extentAfter, greaterThan(screenful(tester)));
     });
 
     testWidgets('E41: a wobble (down 30, up 10, …) never shows the chrome', (tester) async {
@@ -930,7 +970,7 @@ void main() {
 
     testWidgets('E42: brought back far up, scrolling away again hides it one to one', (tester) async {
       await farUp(tester);
-      await release(tester, await dragBack(tester, steps: 40));
+      await release(tester, await dragBack(tester, steps: 10, step: 40));
       expect(shown(tester), isTrue);
       final gesture = await tester.startGesture(tester.getCenter(find.byType(TranscriptView)));
       await gesture.moveBy(const Offset(0, 30));
@@ -952,17 +992,34 @@ void main() {
       expect(shown(tester), isFalse);
     });
 
-    testWidgets('E43: far up, a fling back towards the latest line shows the chrome', (tester) async {
-      await farUp(tester, screens: 5);
-      await tester.fling(find.byType(TranscriptView), const Offset(0, -120), 900);
+    testWidgets('E43: far up, a flick whose drag is too slow to count shows the chrome by its fling', (tester) async {
+      await farUp(tester, screens: 6);
+      final position = transcriptPosition(tester);
+      // The pointer's own time stamps make the flick fast for the fling; the
+      // frame clock sees 60 px in one frame (600 px/s), too slow on its own.
+      final gesture = await tester.createGesture();
+      var t = Duration.zero;
+      const ms = Duration(milliseconds: 1);
+      await gesture.down(tester.getCenter(find.byType(TranscriptView)), timeStamp: t);
+      await gesture.moveBy(const Offset(0, -30), timeStamp: t += ms * 16);
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 60));
+      t += ms * 60;
+      for (var i = 0; i < 3; i++) {
+        await gesture.moveBy(const Offset(0, -20), timeStamp: t += ms * 5);
+      }
+      expect(barTop(tester), isNull, reason: 'the drag alone does not bring it');
+      final dragged = position.pixels;
+      await gesture.up(timeStamp: t += ms * 5);
       await tester.pumpAndSettle();
-      expect(transcriptPosition(tester).extentAfter, greaterThan(screenful(tester)), reason: 'still far up');
+      expect(position.pixels - dragged, greaterThan(100), reason: 'a fling followed');
+      expect(position.extentAfter, greaterThan(screenful(tester)), reason: 'still far up');
       expect(shown(tester), isTrue);
     });
 
     testWidgets('E48: brought back far up, new rows arriving keep the chrome shown', (tester) async {
       final session = await farUp(tester);
-      await release(tester, await dragBack(tester, steps: 40));
+      await release(tester, await dragBack(tester, steps: 10, step: 40));
       expect(shown(tester), isTrue);
       session.push(stateWith(items: longItems(170)));
       await tester.pumpAndSettle();

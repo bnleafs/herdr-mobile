@@ -233,12 +233,17 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver, Si
   /// than 0: nearer), to [distance] px from it as the chat would be without
   /// the chrome. The chrome follows the finger one to one where
   /// [ChatChromePosition.scroll] says: going only past the jump distance,
-  /// coming within it or after the dead zone ([chatShowAfter]) of scrolling
-  /// back. On release it rests the way it last moved, so letting go never
-  /// turns it round.
+  /// coming within it, or further up when the scroll back is fast
+  /// ([chatShowSpeed]). On release it rests the way it last moved, so
+  /// letting go never turns it round.
+  ///
+  /// Timed by the frame clock: the raw time of the frame under way or the
+  /// last one (a test's pointer moves carry no time stamps, and
+  /// `currentFrameTimeStamp` exists only inside a frame).
   void _scrub(double away, double distance, double awayFrom) {
     if (!_active || !_scrubbing || _pinned) return;
-    final follow = _position.scroll(away, distance, awayFrom);
+    final now = SchedulerBinding.instance.currentSystemFrameTimeStamp;
+    final follow = _position.scroll(away, distance, awayFrom, now);
     final travel = _motion.travel;
     if (travel <= 0 || follow == 0) return;
     final c = _motion._controller;

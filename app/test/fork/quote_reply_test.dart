@@ -502,4 +502,22 @@ void main() {
       await waitToastsOut(tester);
     });
   });
+
+  testWidgets('Q23: Quote reply in full screen (landscape) shows the chrome for the note; Add puts it away again', (
+    tester,
+  ) async {
+    final session = FakeAgentSession(
+      state: stateWith(items: [userMsg('u1', 'Alpha one'), agentMsg('a2', 'Beta two and more words')]),
+    );
+    await pumpScreen(tester, session, size: const Size(892, 412));
+    await tester.pumpAndSettle();
+    expect(find.byType(SessionBar), findsNothing, reason: 'landscape opens full screen');
+    await quoteWord(tester, 'Beta');
+    await tester.pumpAndSettle();
+    expect(find.byType(SessionBar), findsOneWidget, reason: 'a note being written keeps the chrome');
+    expect(fieldFocus(tester).hasFocus, isTrue);
+    await addNote(tester, 'why this');
+    await tester.pumpAndSettle();
+    expect(find.byType(SessionBar), findsNothing, reason: 'back to full screen');
+  });
 }

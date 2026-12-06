@@ -206,13 +206,20 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver, Si
       needs: needs,
       palette: token != null && widget.commands.match(token.text).isNotEmpty,
       draft: widget.input.text.trim().isNotEmpty || (widget.quotes?.hasPending ?? false),
+      noting: widget.quotes?.quoting ?? false,
     );
   }
 
   /// The chrome's answer is fixed by something other than scrolling: the
   /// phone on its side, or a reason to stay.
   bool get _pinned =>
-      _in.landscape || _in.keyboard || _in.palette || _in.needs.request || _in.needs.terminal || _in.needs.login;
+      _in.landscape ||
+      _in.keyboard ||
+      _in.palette ||
+      _in.noting ||
+      _in.needs.request ||
+      _in.needs.terminal ||
+      _in.needs.login;
 
   /// Runs the chrome to the answer, unless a finger is moving it.
   void _drive() {
@@ -266,7 +273,8 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver, Si
     back: _position.back,
     keyboard: _in.keyboard,
     palette: _in.palette,
-    pending: _in.needs.request || _in.needs.terminal || _in.needs.login,
+    // F25: a note being written needs the composer on screen.
+    pending: _in.needs.request || _in.needs.terminal || _in.needs.login || _in.noting,
   );
 
   /// A phone on its side keeps the system bars away for as long as it stays
@@ -883,6 +891,7 @@ class _Inputs {
     required this.needs,
     required this.palette,
     required this.draft,
+    this.noting = false,
   });
 
   final bool landscape;
@@ -893,6 +902,9 @@ class _Inputs {
 
   /// Unsent text in the composer: a hidden chrome shows a dot for it.
   final bool draft;
+
+  /// F25: a quote's note is being written in the composer.
+  final bool noting;
 }
 
 /// A dot at the bottom edge of a full-screen view while the composer holds

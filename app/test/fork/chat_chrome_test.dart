@@ -150,24 +150,45 @@ void main() {
       expect(modes.any((m) => m.contains('immersiveSticky')), isTrue, reason: 'got $modes');
     });
 
-    testWidgets('E13: tapping the pill shows chrome and it stays shown after a far drag', (tester) async {
-      final modes = recordSystemUi(tester);
-      final session = FakeAgentSession(state: stateWith(items: longItems(150)));
-      await pumpScreen(tester, session, size: const Size(892, 412));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('chatChromePill')));
-      await tester.pumpAndSettle();
-      expect(find.byType(SessionBar), findsOneWidget);
-      expect(find.byType(TextField), findsOneWidget);
-      // On its side the system bars stay away: their coming would shift the screen.
-      expect(modes.where((m) => m.contains('edgeToEdge')), isEmpty, reason: 'got $modes');
-      // Drag to more than one screen above the end: landscape reveal holds.
-      await tester.drag(find.byType(TranscriptView), const Offset(0, 500));
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.pumpAndSettle();
-      expect(transcriptPosition(tester).extentAfter, greaterThan(300));
-      expect(find.byType(SessionBar), findsOneWidget, reason: 'revealed chrome survives scrolling');
-    });
+    testWidgets(
+      'E13: the pill shows the chrome; a scroll into history hides it again, one towards the latest does not',
+      (tester) async {
+        final modes = recordSystemUi(tester);
+        final session = FakeAgentSession(state: stateWith(items: longItems(150)));
+        await pumpScreen(tester, session, size: const Size(892, 412));
+        await tester.pumpAndSettle();
+        Future<void> drag(double dy) async {
+          await tester.drag(find.byType(TranscriptView), Offset(0, dy));
+          await tester.pump(const Duration(milliseconds: 300));
+          await tester.pumpAndSettle();
+        }
+
+        await tester.tap(find.byKey(const Key('chatChromePill')));
+        await tester.pumpAndSettle();
+        expect(find.byType(SessionBar), findsOneWidget);
+        expect(find.byType(TextField), findsOneWidget);
+        // On its side the system bars stay away: their coming would shift the screen.
+        expect(modes.where((m) => m.contains('edgeToEdge')), isEmpty, reason: 'got $modes');
+
+        // A nudge within the jump distance keeps it.
+        await drag(60);
+        expect(find.byType(SessionBar), findsOneWidget, reason: 'a nudge is not leaving');
+        // Into history: full screen again, the pill back.
+        await drag(500);
+        expect(transcriptPosition(tester).extentAfter, greaterThan(300));
+        expect(find.byType(SessionBar), findsNothing, reason: 'a scroll away re-enters full screen');
+        expect(find.byKey(const Key('chatChromePill')), findsOneWidget);
+
+        // Shown again far up, a scroll towards the latest keeps it.
+        await tester.tap(find.byKey(const Key('chatChromePill')));
+        await tester.pumpAndSettle();
+        await drag(-200);
+        expect(find.byType(SessionBar), findsOneWidget, reason: 'towards the latest is not leaving');
+        // From there, a jump distance back up hides it.
+        await drag(400);
+        expect(find.byType(SessionBar), findsNothing);
+      },
+    );
 
     testWidgets('E14: rotating to portrait and back re-hides after the pill was tapped', (tester) async {
       const landscape = Size(892, 412);

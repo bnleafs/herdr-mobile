@@ -59,6 +59,12 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver {
 
   late _Inputs _in;
   bool _revealed = false;
+
+  /// Where the last scroll came to rest, and where it was when the pill
+  /// brought the chrome back: on its side, the chrome goes again once the
+  /// reader settles a jump distance further into history than that.
+  double _distance = 0;
+  double _revealedAt = 0;
   final _position = ChatChromePosition();
   bool _top = true;
   bool _inited = false;
@@ -222,13 +228,29 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver {
   /// latest line that much nearer: it goes only if the view is still past
   /// its jump distance then, so it never hides where the jump button would
   /// not show.
-  void _settled(double distance, double awayFrom, double growth) =>
-      _change(() => _position.settle(_hidden ? distance : distance - growth, awayFrom), because: 'settle');
+  void _settled(double distance, double awayFrom, double growth) => _change(() {
+    _distance = distance;
+    if (!_in.landscape) {
+      _position.settle(_hidden ? distance : distance - growth, awayFrom);
+      return;
+    }
+    // On its side the pill is always there to bring the chrome back, so no
+    // allowance for what it gives the content: a scroll away is enough.
+    _position.settle(distance, awayFrom);
+    if (!_revealed) return;
+    if (distance > _revealedAt + awayFrom) {
+      _revealed = false;
+    } else if (distance < _revealedAt) {
+      _revealedAt = distance;
+    }
+  }, because: 'settle');
 
-  /// The pill or the draft dot: the chrome comes back (in landscape until the
-  /// next rotation, in portrait until a scroll settles away again).
+  /// The pill or the draft dot: the chrome comes back until a scroll settles
+  /// away again (on its side: a jump distance past where it was) or the
+  /// phone turns.
   void _reveal() => _change(() {
     _revealed = true;
+    _revealedAt = _distance;
     _position.reset();
   }, because: 'reveal');
 

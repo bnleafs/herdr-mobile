@@ -9,8 +9,9 @@ import 'package:herdr_mobile/data/repositories/observed_session.dart';
 import 'support/fake_log_source.dart';
 import 'support/fake_transport.dart' show eventually;
 
-/// [turns] turns of a person's message and an answer of about 10 KB each: 80
-/// of them are ~810 KB, so the first tail read (192 KB) holds the last ~19.
+/// [turns] turns of a person's message and an answer of about 10 KB each: 320
+/// of them are ~3.2 MB, so the first tail read (768 KB, a fork setting) holds
+/// the last ~76 and the next (3 MB) not quite all.
 List<String> _turns(int turns, {int from = 0}) => [
   for (var i = from; i < from + turns; i++) ...[
     userLine('u$i', 'question $i'),
@@ -60,18 +61,18 @@ void main() {
   });
 
   test('a long log opens at its end, says there is more, and reads back to its start', () async {
-    final (rig, session) = await _open([sessionLine(), ..._turns(80)]);
+    final (rig, session) = await _open([sessionLine(), ..._turns(320)]);
     expect(session.earlier, EarlierHistory.available);
     final shown = _said(session);
     final keys = _keys(session);
-    expect(shown.length, lessThan(80));
-    expect(shown.last, 'question 79');
+    expect(shown.length, lessThan(320));
+    expect(shown.last, 'question 319');
 
     session.loadEarlier();
     expect(session.earlier, EarlierHistory.loading);
     await eventually(() => session.earlier != EarlierHistory.loading, reason: 'wider read done');
     // 4x as wide, read from the end again (not resumed).
-    expect(rig.source.calls.last.tailBytes, 4 * 192 * 1024);
+    expect(rig.source.calls.last.tailBytes, 4 * 768 * 1024);
     expect(rig.source.calls.last.from, isNull);
     final wider = _said(session);
     expect(wider.length, greaterThan(shown.length));
@@ -85,15 +86,15 @@ void main() {
       expect(now[e.key], e.value, reason: '${e.key} keeps its key, so the list does not jump');
     }
     expect(now.values.toSet(), hasLength(now.length), reason: 'no two items share a key');
-    expect(session.earlier, EarlierHistory.available, reason: '768 KB is not all of ~800 KB');
+    expect(session.earlier, EarlierHistory.available, reason: '3 MB is not all of ~3.2 MB');
 
     session.loadEarlier();
     await eventually(() => session.earlier == EarlierHistory.none, reason: 'start of the log reached');
-    expect(_said(session), [for (var i = 0; i < 80; i++) 'question $i']);
+    expect(_said(session), [for (var i = 0; i < 320; i++) 'question $i']);
   });
 
   test('what is shown stays as it is until the whole wider read is there', () async {
-    final (rig, session) = await _open([sessionLine(), ..._turns(80)], hold: true);
+    final (rig, session) = await _open([sessionLine(), ..._turns(320)], hold: true);
     final before = session.state;
     session.loadEarlier();
     await eventually(() => rig.source.calls.length == 2, reason: 'wider read asked');
@@ -113,7 +114,7 @@ void main() {
   });
 
   test('the agent goes on writing: a line after the wider read is shown once', () async {
-    final (rig, session) = await _open([sessionLine(), ..._turns(80)]);
+    final (rig, session) = await _open([sessionLine(), ..._turns(320)]);
     session.loadEarlier();
     await eventually(() => session.earlier != EarlierHistory.loading, reason: 'wider read done');
     rig.source.push([userLine('u-new', 'one more')]);
@@ -123,7 +124,7 @@ void main() {
   });
 
   test('a link that drops in the middle of the wider read starts it over, and nothing is doubled', () async {
-    final (rig, session) = await _open([sessionLine(), ..._turns(80)], hold: true);
+    final (rig, session) = await _open([sessionLine(), ..._turns(320)], hold: true);
     session.loadEarlier();
     await eventually(() => rig.source.calls.length == 2, reason: 'wider read asked');
     final batches = rig.source.tailOf(rig.source.calls.last.tailBytes, batchLines: 10);
@@ -134,7 +135,7 @@ void main() {
     await eventually(() => session.earlier == EarlierHistory.available, reason: 'adopted after the retry');
     final said = _said(session);
     expect(said.toSet(), hasLength(said.length));
-    expect(said.last, 'question 79');
+    expect(said.last, 'question 319');
     expect(said.length, greaterThan(19));
   });
 }

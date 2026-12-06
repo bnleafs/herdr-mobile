@@ -292,7 +292,9 @@ class ObservedAgentSession extends ChangeNotifier implements AgentSessionView, S
 
   // Earlier history. The follow starts with the end of the file; "load
   // earlier" follows again with a tail 4x as wide.
-  static const _defaultTail = 192 * 1024;
+  // Fork: 768 KB, not the host's 192 KB (often a single prompt): a chat
+  // opens with a few turns of history, and the first "earlier" is 3 MB.
+  static const _defaultTail = 768 * 1024;
   static const _maxTail = 64 * 1024 * 1024;
 
   /// How much of the end of the file a tail read asks for; null: the host's
@@ -1423,7 +1425,7 @@ class ObservedAgentSession extends ChangeNotifier implements AgentSessionView, S
     // is mapped from scratch; one that resumes goes on where it was.
     if (_offset == null && _wideLog != null) _startWide();
     final sub = _source
-        .follow(path, from: _offset, tailBytes: _offset == null ? _tailBytes : null)
+        .follow(path, from: _offset, tailBytes: _offset == null ? (_tailBytes ?? _defaultTail) : null)
         .listen(
           (batch) {
             got = true;

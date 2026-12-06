@@ -527,7 +527,9 @@ class _TranscriptViewState extends State<TranscriptView> with TickerProviderStat
     if (!mounted || !_whole || _earlier != EarlierHistory.available || !_scroll.hasClients) return;
     final position = _scroll.position;
     if (!position.hasContentDimensions) return;
-    if (position.extentBefore < position.viewportDimension) widget.session.loadEarlier();
+    // Fork: three screens ahead, so the next page is usually in before the
+    // reader gets there.
+    if (position.extentBefore < 3 * position.viewportDimension) widget.session.loadEarlier();
   }
 
   _StickyPosition? get _sticky {

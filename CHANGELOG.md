@@ -4,6 +4,21 @@ What changed for the person using herdr mobile, newest first. Versions follow
 `0.1.x` patch releases; each section is the release notes of its GitHub
 release.
 
+## [0.1.76] - 2026-12-06
+
+### Full screen follows your finger
+
+Upright in the chat, the top bar now moves away exactly as far as you scroll,
+starting where the "Jump to latest" button appears, and the message box
+shrinks from below. The messages never move under your finger, and letting go
+finishes the way it was going instead of snapping.
+
+- On its side, after you bring the controls back with the faded button,
+  scrolling up into history hides them again; no need to turn the phone.
+- Chat history opens with four times more of the conversation, and older
+  messages start loading three screens before the top, so "Loading messages"
+  shows up far less often.
+
 ## [0.1.75] - 2026-12-06
 
 ### Full screen moves smoothly

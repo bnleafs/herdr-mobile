@@ -9,8 +9,8 @@ import '../../ui/core/kit.dart';
 import '../../ui/features/composer/command_model.dart' show CommandPaletteModel, commandAt;
 import '../telemetry/envelope.dart' show TelemetryStage;
 import '../telemetry/telemetry.dart' show ForkTelemetry;
-import '../quote_reply/quote_tray.dart' show QuoteTray;
-import '../quote_reply/quote_tray_view.dart' show quoteCountText;
+import '../quote_reply/quote_tray.dart' show QuoteComments;
+import '../quote_reply/quote_tray_view.dart' show commentCountText;
 import 'chat_chrome_rules.dart';
 
 /// Why a view's chrome must stay: the agent needs the person.
@@ -53,9 +53,9 @@ class ChatChrome extends StatefulWidget {
   /// (the terminal view's top bar).
   final ValueChanged<bool>? onHidden;
 
-  /// F25: quotes waiting in the composer count as a draft (the dot); null
+  /// F25: comments waiting in the composer count as a draft (the dot); null
   /// where nothing is quoted (the terminal view).
-  final QuoteTray? quotes;
+  final QuoteComments? quotes;
 
   @override
   State<ChatChrome> createState() => _ChatChromeState();
@@ -205,7 +205,7 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver, Si
       keyboard: view.viewInsets.bottom > 0,
       needs: needs,
       palette: token != null && widget.commands.match(token.text).isNotEmpty,
-      draft: widget.input.text.trim().isNotEmpty || (widget.quotes?.isNotEmpty ?? false),
+      draft: widget.input.text.trim().isNotEmpty || (widget.quotes?.hasPending ?? false),
     );
   }
 
@@ -902,7 +902,7 @@ class _DraftDot extends StatelessWidget {
 
   final VoidCallback onTap;
 
-  /// F25: quotes waiting with the draft, said in the label.
+  /// F25: comments waiting with the draft, said in the label.
   final int quotes;
 
   @override
@@ -913,7 +913,7 @@ class _DraftDot extends StatelessWidget {
       onTap: onTap,
       semanticLabel: quotes == 0
           ? 'Unsent message: show the composer'
-          : 'Unsent message with ${quoteCountText(quotes)}: show the composer',
+          : 'Unsent message with ${commentCountText(quotes)}: show the composer',
       minTapSize: kMinTap,
       builder: (context, pressed) => Container(
         width: Gap.sm,

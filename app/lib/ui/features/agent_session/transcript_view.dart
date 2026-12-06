@@ -31,6 +31,7 @@ import 'transcript_plan.dart';
 import 'transcript_rows.dart';
 import 'work_log_rows.dart';
 import '../../../fork/message_actions/message_action_sheet.dart' show TranscriptSessionScope;
+import '../../../fork/chat_chrome/chat_chrome.dart' show ChromeTopInset;
 
 /// Rows in the newer slivers when the view opens, or opens again at the
 /// tail. Past three times this, a view that follows the end starts them over.
@@ -808,12 +809,25 @@ class _TranscriptViewState extends State<TranscriptView> with TickerProviderStat
                       // Above the oldest row. With no older rows it is the
                       // center itself: what comes before the center is above
                       // the screen of a list that starts at the center.
-                      if (earlierRow != null)
-                        SliverPadding(
-                          key: center == 0 ? _centerKey : null,
-                          padding: const EdgeInsets.only(left: Gap.lg, top: Gap.sm, right: Gap.lg),
-                          sliver: SliverToBoxAdapter(child: earlierRow),
+                      // F22: it starts with the room for the chrome that
+                      // floats over the transcript.
+                      SliverToBoxAdapter(
+                        key: center == 0 ? _centerKey : null,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const ChromeTopInset(),
+                            if (earlierRow != null)
+                              Padding(
+                                padding: const EdgeInsets.only(left: Gap.lg, top: Gap.sm, right: Gap.lg),
+                                child: earlierRow,
+                              )
+                            else if (center == 0)
+                              const SizedBox(height: Gap.sm),
+                          ],
                         ),
+                      ),
                       if (center > 0)
                         SliverPadding(
                           padding: const EdgeInsets.only(left: Gap.lg, top: Gap.sm, right: Gap.lg),
@@ -831,10 +845,8 @@ class _TranscriptViewState extends State<TranscriptView> with TickerProviderStat
                           ),
                         ),
                       SliverPadding(
-                        key: center == 0 && earlierRow != null ? null : _centerKey,
-                        padding: center == 0 && earlierRow == null
-                            ? const EdgeInsets.only(left: Gap.lg, top: Gap.sm, right: Gap.lg)
-                            : const EdgeInsets.symmetric(horizontal: Gap.lg),
+                        key: center == 0 ? null : _centerKey,
+                        padding: const EdgeInsets.symmetric(horizontal: Gap.lg),
                         sliver: SliverList(
                           delegate: SliverChildBuilderDelegate(
                             (context, j) => _row(context, center + j),

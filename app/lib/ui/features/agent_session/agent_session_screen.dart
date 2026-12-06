@@ -58,7 +58,7 @@ import '../composer/command_palette.dart';
 import '../composer/command_hint.dart';
 import '../composer/unknown_command.dart';
 import '../../../fork/chat_chrome/chat_chrome.dart'
-    show ChatChrome, ChatChromeTranscript, ChromeSafeArea, ChromeSlide, ChromeView, chatJumpFrom;
+    show ChatChrome, ChatChromeLayout, ChatChromeTranscript, ChromeView, chatJumpFrom;
 import '../dictation/dictation_session.dart';
 
 /// The bottom region (palette, request, composer) never takes more than this
@@ -143,6 +143,7 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
   /// Built again once, when [_resolveSinceLeft] has the divider's data.
   late Widget _transcript = ChatChromeTranscript(
     awayFrom: chatJumpFrom,
+    scrub: true,
     child: TranscriptView(session: widget.session),
   );
   late final Widget _bottom = _Bottom(
@@ -381,6 +382,7 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
     setState(
       () => _transcript = ChatChromeTranscript(
         awayFrom: chatJumpFrom,
+        scrub: true,
         child: TranscriptView(session: widget.session, sinceLeft: since),
       ),
     );
@@ -726,57 +728,30 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
         commands: _commands,
         builder: (context, hidden) => Scaffold(
           backgroundColor: ds.bg,
-          // The bar and the composer keep clear of the system bars; hidden,
-          // the transcript does that itself.
-          body: ChromeSafeArea(
+          // F22: the bar and the plan float over the transcript and slide
+          // away with the finger; the composer's region shrinks from below.
+          body: ChatChromeLayout(
             hidden: hidden,
-            child: Column(
+            bottomShare: _bottomShare,
+            planHeader: _planHeader,
+            top: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                ChromeSlide(
-                  hidden: hidden,
-                  edge: VerticalDirection.up,
-                  child: SessionBar(session: widget.session, agent: widget.agent),
-                ),
-                ChromeSlide(
-                  hidden: hidden,
-                  edge: VerticalDirection.up,
-                  child: _LinkStrip(session: widget.session, agent: widget.agent),
-                ),
-                Expanded(
-                  // Shares are worked out when the area is laid out, not when it is
-                  // built: the keyboard changes the area's height every frame of its
-                  // animation, and nothing inside may rebuild for that.
-                  child: CustomMultiChildLayout(
-                    delegate: _SessionLayout(),
-                    children: [
-                      LayoutId(
-                        id: _SessionLayout.plan,
-                        child: ChromeSlide(hidden: hidden, edge: VerticalDirection.up, child: _plan),
-                      ),
-                      LayoutId(
-                        id: _SessionLayout.transcript,
-                        // A code block or a table that scrolls sideways keeps its
-                        // swipe: it is not a step to the next agent.
-                        child: switch (widget.agent) {
-                          final agent? => AgentSwipe(agent: agent, child: _transcript),
-                          null => _transcript,
-                        },
-                      ),
-                      LayoutId(
-                        id: _SessionLayout.bottom,
-                        // Tickers off: its toast shelf steps aside, so a toast
-                        // drops to the bottom edge instead of above nothing.
-                        child: ChromeSlide(
-                          hidden: hidden,
-                          edge: VerticalDirection.down,
-                          child: TickerMode(enabled: !hidden, child: _bottom),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                SessionBar(session: widget.session, agent: widget.agent),
+                _LinkStrip(session: widget.session, agent: widget.agent),
               ],
             ),
+            plan: _plan,
+            // A code block or a table that scrolls sideways keeps its
+            // swipe: it is not a step to the next agent.
+            transcript: switch (widget.agent) {
+              final agent? => AgentSwipe(agent: agent, child: _transcript),
+              null => _transcript,
+            },
+            // Tickers off: its toast shelf steps aside, so a toast drops to
+            // the bottom edge instead of above nothing.
+            bottom: TickerMode(enabled: !hidden, child: _bottom),
           ),
         ),
       ),
@@ -784,46 +759,8 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
   }
 }
 
-/// Places the plan, the transcript and the bottom region (palette, request,
-/// composer) in the room under the bar.
-///
-/// The bottom region comes first and takes what it needs up to
-/// [_bottomShare]; the plan takes what it needs of the rest, leaving the
-/// transcript a quarter of the area at least, or is not shown when less than
-/// a header would fit; the transcript gets the remainder. Nothing here is
-/// built again when the area's height changes.
-class _SessionLayout extends MultiChildLayoutDelegate {
-  _SessionLayout();
-
-  static const plan = 'plan';
-  static const transcript = 'transcript';
-  static const bottom = 'bottom';
-
-  /// The plan's header is this high; a plan given less is not drawn.
-  static const _planHeader = 52.0;
-
-  @override
-  void performLayout(Size size) {
-    final width = size.width;
-    final bottomSize = layoutChild(
-      bottom,
-      BoxConstraints(minWidth: width, maxWidth: width, maxHeight: size.height * _bottomShare),
-    );
-    final rest = size.height - bottomSize.height;
-    final planRoom = rest - size.height * 0.25;
-    final planSize = layoutChild(
-      plan,
-      BoxConstraints(minWidth: width, maxWidth: width, maxHeight: planRoom < _planHeader ? 0 : planRoom),
-    );
-    layoutChild(transcript, BoxConstraints.tight(Size(width, rest - planSize.height)));
-    positionChild(plan, Offset.zero);
-    positionChild(transcript, Offset(0, planSize.height));
-    positionChild(bottom, Offset(0, size.height - bottomSize.height));
-  }
-
-  @override
-  bool shouldRelayout(_SessionLayout oldDelegate) => false;
-}
+/// The plan's header is this high; a plan given less is not drawn.
+const _planHeader = 52.0;
 
 /// Palette, request and composer, stacked at the bottom. The palette and the
 /// request take the room the composer leaves (and scroll in it), so a phone

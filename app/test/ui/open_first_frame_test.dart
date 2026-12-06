@@ -11,6 +11,7 @@ import 'package:herdr_mobile/data/acp/session_state.dart';
 import 'package:herdr_mobile/data/acp/acp_models.dart';
 import 'package:herdr_mobile/ui/core/kit.dart';
 import 'package:herdr_mobile/ui/features/agent_session/agent_session_screen.dart';
+import 'package:herdr_mobile/ui/features/agent_session/session_bar.dart';
 import 'package:herdr_mobile/ui/features/agent_session/plan_warmup.dart';
 import 'package:herdr_mobile/ui/features/agent_session/transcript_view.dart';
 
@@ -144,7 +145,14 @@ void main() {
         closeTo(position.maxScrollExtent, 1),
         reason: 'still at the end: nothing moved under the reader',
       );
-      expect(position.maxScrollExtent, closeTo(max, 40), reason: 'the end is where it was (rows below are the same)');
+      // Fork (F22): the room for the floating bar above the first planned
+      // turn counted below the view's origin until the older turns joined.
+      final room = tester.getBottomLeft(find.byType(SessionBar)).dy;
+      expect(
+        position.maxScrollExtent,
+        closeTo(max - room, 40),
+        reason: 'the end is where it was (rows below are the same)',
+      );
       expect(position.minScrollExtent, lessThan(min1 - 5000), reason: '242 more turns above the first one');
       expect(min1, closeTo(min, 1));
       expect(find.textContaining('closing line for 249', findRichText: true), findsOneWidget);

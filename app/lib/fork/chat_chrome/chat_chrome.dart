@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -51,7 +54,7 @@ class ChatChrome extends StatefulWidget {
   State<ChatChrome> createState() => _ChatChromeState();
 }
 
-class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver {
+class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   /// The screen that put the system bars away, if any. Only it brings them
   /// back, so a screen leaving (pop, an agent swipe) never undoes the one
   /// that replaced it.
@@ -72,6 +75,15 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver {
   /// Logged only (see [ChatChromeRules.hidden] for why it keeps nothing).
   bool _accessible = false;
 
+  /// How shown the chrome is, for the chat's floating bar and its bottom
+  /// region ([ChatChromeLayout]): 1 shown, 0 gone. A finger scrolling the
+  /// chat moves it ([_scrub]); otherwise it runs to the answer ([_drive]).
+  late final _motion = ChatChromeMotion._(AnimationController(vsync: this, duration: Motion.expand, value: 1));
+
+  /// A finger is scrolling the content: the chrome follows it, and runs to
+  /// the answer only once the scroll comes to rest.
+  bool _scrubbing = false;
+
   @override
   void initState() {
     super.initState();
@@ -89,6 +101,7 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver {
     if (!_inited) {
       _inited = true;
       _in = _read();
+      _motion._controller.value = _hidden ? 0 : 1;
       _syncSystemUi();
       _report('open');
       final hidden = _hidden;
@@ -108,6 +121,7 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver {
       _immersiveOwner = null;
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     }
+    _motion._dispose();
     super.dispose();
   }
 
@@ -149,6 +163,7 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver {
       if (now.hidden != was.hidden) widget.onHidden?.call(now.hidden);
     }
     _syncSystemUi();
+    _drive();
     if (rotated || now.hidden != was.hidden || now.away != was.away) {
       _report(because ?? (rotated ? 'rotate' : 'change'));
     }
@@ -168,6 +183,49 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver {
       palette: token != null && widget.commands.match(token.text).isNotEmpty,
       draft: widget.input.text.trim().isNotEmpty,
     );
+  }
+
+  /// The chrome's answer is fixed by something other than scrolling: the
+  /// phone on its side, or a reason to stay.
+  bool get _pinned =>
+      _in.landscape || _in.keyboard || _in.palette || _in.needs.request || _in.needs.terminal || _in.needs.login;
+
+  /// Runs the chrome to the answer, unless a finger is moving it.
+  void _drive() {
+    final c = _motion._controller;
+    final target = _hidden ? 0.0 : 1.0;
+    if (_scrubbing && !_pinned) return;
+    if (c.value == target && !c.isAnimating) return;
+    if (Motion.reduced(context)) {
+      c.value = target;
+    } else if (target == 0) {
+      // Backwards, so it ends dismissed (offstage), not completed at 0.
+      c.animateBack(0, curve: Motion.easeOut);
+    } else {
+      c.animateTo(1, curve: Motion.easeOut);
+    }
+  }
+
+  /// A finger starts scrolling the chat: the chrome stops where it is.
+  void _scrubStart() {
+    if (_pinned) return;
+    _scrubbing = true;
+    _motion._controller.stop();
+  }
+
+  /// The finger moved the chat [away] px further from its latest line (less
+  /// than 0: nearer), to [distance] px from it as the chat would be without
+  /// the chrome. The chrome follows the finger one to one, on the same line
+  /// the rest uses: going only past the jump distance, coming back only
+  /// within it, so letting go never turns it round.
+  void _scrub(double away, double distance, double awayFrom) {
+    if (!_active || !_scrubbing || _pinned) return;
+    final travel = _motion.travel;
+    if (travel <= 0) return;
+    final c = _motion._controller;
+    if ((away > 0 && distance > awayFrom) || (away < 0 && distance <= awayFrom)) {
+      c.value = (c.value - away / travel).clamp(0.0, 1.0);
+    }
   }
 
   bool get _hidden => ChatChromeRules.hidden(
@@ -228,7 +286,12 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver {
   /// latest line that much nearer: it goes only if the view is still past
   /// its jump distance then, so it never hides where the jump button would
   /// not show.
-  void _settled(double distance, double awayFrom, double growth) => _change(() {
+  void _settled(double distance, double awayFrom, double growth) {
+    _scrubbing = false;
+    _settle(distance, awayFrom, growth);
+  }
+
+  void _settle(double distance, double awayFrom, double growth) => _change(() {
     _distance = distance;
     if (!_in.landscape) {
       _position.settle(_hidden ? distance : distance - growth, awayFrom);
@@ -257,24 +320,295 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final hidden = _hidden;
-    return Stack(
-      fit: StackFit.expand,
+    return _ChromeScope(
+      motion: _motion,
+      landscape: _in.landscape,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          widget.builder(context, hidden),
+          if (hidden && _in.landscape)
+            Positioned(
+              top: Gap.sm,
+              right: Gap.sm,
+              child: _ShowControls(onTap: _reveal),
+            ),
+          if (hidden && _in.draft)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: MediaQuery.paddingOf(context).bottom,
+              child: Center(child: _DraftDot(onTap: _reveal)),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// F22: how shown a chat's chrome is, and what its layout measured: shared by
+/// [ChatChrome], [ChatChromeLayout] and the transcript's [ChromeTopInset].
+class ChatChromeMotion {
+  ChatChromeMotion._(this._controller);
+
+  final AnimationController _controller;
+
+  /// 1 shown, 0 gone.
+  Animation<double> get shown => _controller;
+
+  /// How far the floating bar (and the plan under it) travels to go: its
+  /// height below the status bar. Kept while it is gone (offstage, it
+  /// measures nothing).
+  double travel = 0;
+  double _top = 0;
+  double _plan = 0;
+
+  /// The plan's height cap, kept while the chrome moves: it depends on the
+  /// bottom region, which shrinks as the chrome goes.
+  double? _planCap;
+
+  /// The room the transcript leaves above its oldest row for the bar. Set a
+  /// frame after the bar is measured; a new screen starts from the last one.
+  final ValueNotifier<double> _inset = ValueNotifier(_lastInset);
+  static double _lastInset = 0;
+  double? _pendingInset;
+
+  void _setInset(double value) {
+    if (value == (_pendingInset ?? _inset.value)) return;
+    _pendingInset = value;
+    _lastInset = value;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final pending = _pendingInset;
+      _pendingInset = null;
+      if (pending != null && !_disposed) _inset.value = pending;
+    });
+  }
+
+  bool _disposed = false;
+
+  void _dispose() {
+    _disposed = true;
+    _controller.dispose();
+    _inset.dispose();
+  }
+}
+
+class _ChromeScope extends InheritedWidget {
+  const _ChromeScope({required this.motion, required this.landscape, required super.child});
+
+  final ChatChromeMotion motion;
+  final bool landscape;
+
+  static _ChromeScope? of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<_ChromeScope>();
+
+  @override
+  bool updateShouldNotify(_ChromeScope old) => old.motion != motion || old.landscape != landscape;
+}
+
+/// F22: the chat screen's layout. The top bar (with the link strip) and the
+/// plan float over the transcript as one unit and leave by sliding up behind
+/// the status bar, the bottom region (palette, request, composer) shrinks
+/// towards the bottom edge: the transcript never moves or resizes at its top,
+/// so its rows stay under the finger, also while a finger drags the chrome
+/// away ([ChatChrome]'s scrub). Its oldest row starts below the bar
+/// ([ChromeTopInset]).
+///
+/// The bottom region takes what it needs up to [bottomShare] of the screen;
+/// the plan takes what it needs of the room left under the bar, leaving the
+/// transcript a quarter of it at least, or is not shown when less than
+/// [planHeader] would fit. Nothing here is built again when the screen's
+/// height changes (the keyboard's animation) or as the chrome moves.
+class ChatChromeLayout extends StatelessWidget {
+  const ChatChromeLayout({
+    super.key,
+    required this.hidden,
+    required this.bottomShare,
+    required this.planHeader,
+    required this.top,
+    required this.plan,
+    required this.transcript,
+    required this.bottom,
+  });
+
+  final bool hidden;
+  final double bottomShare;
+  final double planHeader;
+  final Widget top;
+  final Widget plan;
+  final Widget transcript;
+  final Widget bottom;
+
+  @override
+  Widget build(BuildContext context) {
+    final motion = _ChromeScope.of(context)!.motion;
+    final padding = MediaQuery.paddingOf(context);
+    final bg = context.ds.bg;
+    Widget piece(Widget child) => _Piece(
+      shown: motion.shown,
+      hidden: hidden,
+      child: ColoredBox(color: bg, child: child),
+    );
+    return CustomMultiChildLayout(
+      delegate: _ChatChromeDelegate(
+        motion,
+        statusBar: padding.top,
+        bottomPad: padding.bottom,
+        bottomShare: bottomShare,
+        planHeader: planHeader,
+      ),
       children: [
-        widget.builder(context, hidden),
-        if (hidden && _in.landscape)
-          Positioned(
-            top: Gap.sm,
-            right: Gap.sm,
-            child: _ShowControls(onTap: _reveal),
+        LayoutId(id: _Slot.transcript, child: transcript),
+        LayoutId(id: _Slot.plan, child: piece(plan)),
+        LayoutId(id: _Slot.top, child: piece(top)),
+        // The status bar's room: the bar slides away behind it.
+        LayoutId(
+          id: _Slot.band,
+          child: ColoredBox(color: bg),
+        ),
+        LayoutId(
+          id: _Slot.bottom,
+          child: _Piece(
+            shown: motion.shown,
+            hidden: hidden,
+            child: SizeTransition(sizeFactor: motion.shown, alignment: Alignment.topCenter, child: bottom),
           ),
-        if (hidden && _in.draft)
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: MediaQuery.paddingOf(context).bottom,
-            child: Center(child: _DraftDot(onTap: _reveal)),
-          ),
+        ),
       ],
+    );
+  }
+}
+
+enum _Slot { transcript, plan, top, band, bottom }
+
+class _ChatChromeDelegate extends MultiChildLayoutDelegate {
+  _ChatChromeDelegate(
+    this.motion, {
+    required this.statusBar,
+    required this.bottomPad,
+    required this.bottomShare,
+    required this.planHeader,
+  }) : super(relayout: motion.shown);
+
+  final ChatChromeMotion motion;
+  final double statusBar;
+  final double bottomPad;
+  final double bottomShare;
+  final double planHeader;
+
+  @override
+  void performLayout(Size size) {
+    final v = motion.shown.value.clamp(0.0, 1.0);
+    final width = size.width;
+    final bottomSize = layoutChild(
+      _Slot.bottom,
+      BoxConstraints(minWidth: width, maxWidth: width, maxHeight: size.height * bottomShare),
+    );
+    // Hidden, the transcript keeps clear of the system's bottom bar itself.
+    final bottomRoom = bottomPad * (1 - v);
+    final topSize = layoutChild(_Slot.top, BoxConstraints.tightFor(width: width));
+    if (v > 0) motion._top = topSize.height;
+    final cap = motion._planCap;
+    if (v == 1 || cap == null) {
+      final room = (size.height - motion._top) * 0.75 - bottomSize.height;
+      motion._planCap = room < planHeader ? 0 : room;
+    }
+    final planSize = layoutChild(
+      _Slot.plan,
+      BoxConstraints(minWidth: width, maxWidth: width, maxHeight: math.max(0, motion._planCap!)),
+    );
+    if (v > 0) motion._plan = planSize.height;
+    final travel = math.max(0.0, motion._top + motion._plan - statusBar);
+    motion.travel = travel;
+    motion._setInset(travel);
+    final shift = (1 - v) * travel;
+    positionChild(_Slot.top, Offset(0, -shift));
+    positionChild(_Slot.plan, Offset(0, motion._top - shift));
+    layoutChild(_Slot.band, BoxConstraints.tight(Size(width, statusBar)));
+    positionChild(_Slot.band, Offset.zero);
+    final transcript = math.max(0.0, size.height - statusBar - bottomSize.height - bottomRoom);
+    layoutChild(_Slot.transcript, BoxConstraints.tight(Size(width, transcript)));
+    positionChild(_Slot.transcript, Offset(0, statusBar));
+    positionChild(_Slot.bottom, Offset(0, size.height - bottomRoom - bottomSize.height));
+  }
+
+  @override
+  bool shouldRelayout(_ChatChromeDelegate old) =>
+      old.motion != motion ||
+      old.statusBar != statusBar ||
+      old.bottomPad != bottomPad ||
+      old.bottomShare != bottomShare ||
+      old.planHeader != planHeader;
+}
+
+/// A piece of the chat's chrome: out of the way of touch and the screen
+/// reader once hidden, offstage (keeping its state) once fully gone.
+class _Piece extends StatefulWidget {
+  const _Piece({required this.shown, required this.hidden, required this.child});
+
+  final Animation<double> shown;
+  final bool hidden;
+  final Widget child;
+
+  @override
+  State<_Piece> createState() => _PieceState();
+}
+
+class _PieceState extends State<_Piece> {
+  // Onstage as soon as it starts coming back, not a frame later.
+  late bool _gone = widget.shown.isDismissed;
+
+  void _status(AnimationStatus _) {
+    if (widget.shown.isDismissed != _gone) setState(() => _gone = widget.shown.isDismissed);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.shown.addStatusListener(_status);
+  }
+
+  @override
+  void didUpdateWidget(_Piece old) {
+    super.didUpdateWidget(old);
+    if (old.shown != widget.shown) {
+      old.shown.removeStatusListener(_status);
+      widget.shown.addStatusListener(_status);
+      _gone = widget.shown.isDismissed;
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.shown.removeStatusListener(_status);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Offstage(
+    offstage: _gone,
+    child: IgnorePointer(
+      ignoring: widget.hidden,
+      child: ExcludeSemantics(excluding: widget.hidden, child: widget.child),
+    ),
+  );
+}
+
+/// F22: the room above a chat transcript's oldest row for the chrome that
+/// floats over it ([ChatChromeLayout]). On its side the chrome is mostly
+/// away, so the room goes with it; upright it stays, so nothing moves as a
+/// finger drags the chrome. Nothing outside a [ChatChrome].
+class ChromeTopInset extends StatelessWidget {
+  const ChromeTopInset({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = _ChromeScope.of(context);
+    if (scope == null) return const SizedBox.shrink();
+    final motion = scope.motion;
+    final landscape = scope.landscape;
+    return ListenableBuilder(
+      listenable: landscape ? Listenable.merge([motion._inset, motion.shown]) : motion._inset,
+      builder: (context, _) => SizedBox(height: motion._inset.value * (landscape ? motion.shown.value : 1)),
     );
   }
 }
@@ -300,10 +634,19 @@ const _phoneShortSide = 600.0;
 /// this widget (the terminal's list sits inside a sideways one): a code block
 /// or a table scrolling sideways, or the swipe between agents, does not.
 class ChatChromeTranscript extends StatefulWidget {
-  const ChatChromeTranscript({super.key, required this.awayFrom, this.depth = 0, required this.child});
+  const ChatChromeTranscript({
+    super.key,
+    required this.awayFrom,
+    this.depth = 0,
+    this.scrub = false,
+    required this.child,
+  });
 
   final double awayFrom;
   final int depth;
+
+  /// A finger scrolling the content moves the chrome with it (the chat).
+  final bool scrub;
   final Widget child;
 
   @override
@@ -329,20 +672,50 @@ class _ChatChromeTranscriptState extends State<ChatChromeTranscript> {
 
   bool _own(int depth, ScrollMetrics m) => depth == widget.depth && m.axis == Axis.vertical;
 
+  /// The scroll under way began with a finger (a drag, and the fling after).
+  bool _user = false;
+
   @override
   Widget build(BuildContext context) => NotificationListener<ScrollNotification>(
     onNotification: (n) {
+      if (!widget.scrub || !_own(n.depth, n.metrics)) {
+        // Only the end matters below.
+      } else if (n is ScrollStartNotification) {
+        _user = n.dragDetails != null;
+        if (_user) context.findAncestorStateOfType<_ChatChromeState>()?._scrubStart();
+      } else if (n is ScrollUpdateNotification && _user) {
+        final up = n.metrics.axisDirection == AxisDirection.up;
+        final delta = n.scrollDelta ?? 0;
+        context.findAncestorStateOfType<_ChatChromeState>()?._scrub(
+          up ? delta : -delta,
+          _toLatest(n.metrics) - (up ? 0 : _growth()),
+          widget.awayFrom,
+        );
+      }
       if (n is ScrollEndNotification && _own(n.depth, n.metrics)) {
+        _user = false;
         // The content grows into the chrome's room as it goes. A list that
         // grows downwards (the chat) hangs from its top: the growth brings
         // its end that much nearer. A reversed list (the terminal) stands on
         // its bottom edge and keeps its distance from the latest line.
-        final up = n.metrics.axisDirection == AxisDirection.up;
-        context.findAncestorStateOfType<_ChatChromeState>()?._settled(
-          _toLatest(n.metrics),
-          widget.awayFrom,
-          up ? 0 : _growth(),
-        );
+        final metrics = n.metrics;
+        void settle() {
+          if (!mounted) return;
+          final up = metrics.axisDirection == AxisDirection.up;
+          context.findAncestorStateOfType<_ChatChromeState>()?._settled(
+            _toLatest(metrics),
+            widget.awayFrom,
+            up ? 0 : _growth(),
+          );
+        }
+
+        // A scroll can end in the middle of layout (the content changed size
+        // under a fling): the sizes are read once the frame is laid out.
+        if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => settle());
+        } else {
+          settle();
+        }
       }
       return false;
     },

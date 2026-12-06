@@ -1,11 +1,19 @@
-name: Fork release (dry run)
+name: Fork release
 
-# Fork only (MegaWatt, PATCHES.md F26 when it takes over tags). Slice 1 of the
-# release speed-up: the tests run beside the APK build instead of before it.
-# This file has no upload and no release step: the APK never leaves the runner.
-# It is started by hand (gh workflow run fork-release.yml --ref jaya) to measure
-# the fork's shard times, the build time and what an arm64-only build saves.
-# release.yml stays the live release path until the switch slice.
+# Fork only (MegaWatt, fork/PATCHES.md F26). It replaces release.yml, which is
+# switched off in the repository settings (gh workflow disable release.yml), so
+# upstream's file stays untouched and Fork sync has nothing to conflict on.
+# Undo: gh workflow enable release.yml && gh workflow disable fork-release.yml.
+#
+# A tag (git tag v0.1.N && git push bnleafs v0.1.N) builds and publishes. The
+# tests run beside the APK build instead of before it, and `publish` waits for
+# all of them, so a failed test still keeps the APK from the phones. The tag
+# commit must carry this file (the release line, not only `jaya`).
+#
+# Started by hand on `jaya` (gh workflow run fork-release.yml --ref jaya) it is a
+# dry run: check, tests and build, no upload. It also warms the Gradle and pub
+# caches a tag run reads; do one after any *.gradle* or gradle.properties edit,
+# or a week without a release (caches expire after 7 days unused).
 #
 # The fork's build sets appIdSuffix=.jaya, which turns off Gradle's "no release
 # key" stop (app/android/app/build.gradle.kts), so only two checks keep a
@@ -13,6 +21,8 @@ name: Fork release (dry run)
 # Both are copied unchanged from release.yml.
 
 on:
+  push:
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -23,7 +33,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # analyze, format and design lint, plus the version and notes check a tag gets.
+  # analyze, format and design lint, plus the version and notes check.
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -36,9 +46,13 @@ jobs:
           flutter-version: 3.47.6
           cache: true
 
-      - name: Version has release notes
+      - name: Tag matches pubspec version and has release notes
         run: |
           have="$(sed -n 's/^version: \([0-9.]*\)+.*/\1/p' app/pubspec.yaml)"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            want="${GITHUB_REF_NAME#v}"
+            [ "$want" = "$have" ] || { echo "tag $want != pubspec $have"; exit 1; }
+          fi
           tool/release-notes.sh "$have" > "$RUNNER_TEMP/notes.md"
 
       - name: Analyze and design lint
@@ -88,17 +102,11 @@ jobs:
           HERDR_TEST_ONLY: timing
         run: tool/check.sh --tests
 
-  # Two legs: the shipped arm+arm64 APK, and arm64 alone to measure the saving.
   build:
-    name: build (${{ matrix.leg }})
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { leg: arm+arm64, platforms: 'android-arm,android-arm64' }
-          - { leg: arm64, platforms: android-arm64 }
+    outputs:
+      enabled: ${{ steps.sign.outputs.enabled }}
     steps:
       - name: Check signing secrets
         id: sign
@@ -146,6 +154,9 @@ jobs:
             echo "keyAlias=$KEY_ALIAS"
           } > app/android/key.properties
 
+      # --split-debug-info keeps the Dart symbol tables out of libapp.so; they
+      # are attached to the release as herdr-mobile-X.Y.Z-symbols.zip, which
+      # `flutter symbolize` needs to read a crash stack trace from that build.
       - name: Build APK
         if: steps.sign.outputs.enabled == 'true'
         working-directory: app
@@ -153,7 +164,7 @@ jobs:
           MEGAWATT_SENTRY_DSN: ${{ secrets.MEGAWATT_SENTRY_DSN }}
           MEGAWATT_POSTHOG_KEY: ${{ secrets.MEGAWATT_POSTHOG_KEY }}
           MEGAWATT_POSTHOG_HOST: ${{ secrets.MEGAWATT_POSTHOG_HOST }}
-        run: flutter build apk --release --target-platform ${{ matrix.platforms }} --split-debug-info=build/symbols --dart-define=APP_REPOSITORY=${{ github.repository }} --dart-define=MEGAWATT_SENTRY_DSN="$MEGAWATT_SENTRY_DSN" --dart-define=MEGAWATT_POSTHOG_KEY="$MEGAWATT_POSTHOG_KEY" --dart-define=MEGAWATT_POSTHOG_HOST="$MEGAWATT_POSTHOG_HOST" --android-project-arg=appIdSuffix=.jaya
+        run: flutter build apk --release --target-platform android-arm,android-arm64 --split-debug-info=build/symbols --dart-define=APP_REPOSITORY=${{ github.repository }} --dart-define=MEGAWATT_SENTRY_DSN="$MEGAWATT_SENTRY_DSN" --dart-define=MEGAWATT_POSTHOG_KEY="$MEGAWATT_POSTHOG_KEY" --dart-define=MEGAWATT_POSTHOG_HOST="$MEGAWATT_POSTHOG_HOST" --android-project-arg=appIdSuffix=.jaya
 
       - name: Verify signature is not the debug key
         if: steps.sign.outputs.enabled == 'true'
@@ -163,8 +174,120 @@ jobs:
             | tee /tmp/cert.txt
           ! grep -qi "Android Debug" /tmp/cert.txt
 
-      - name: APK size
-        if: steps.sign.outputs.enabled == 'true'
+      - name: Collect assets
+        if: steps.sign.outputs.enabled == 'true' && github.ref_type == 'tag'
         run: |
-          size="$(stat -c %s app/build/app/outputs/flutter-apk/app-release.apk)"
-          echo "${{ matrix.leg }}: $size bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+          v="${GITHUB_REF_NAME#v}"
+          mkdir dist
+          cp app/build/app/outputs/flutter-apk/app-release.apk "dist/herdr-mobile-$v.apk"
+          (cd dist && sha256sum *.apk > SHA256SUMS)
+          (cd app/build/symbols && zip -q -r "$GITHUB_WORKSPACE/dist/herdr-mobile-$v-symbols.zip" .)
+
+      - uses: actions/upload-artifact@v4
+        if: steps.sign.outputs.enabled == 'true' && github.ref_type == 'tag'
+        with:
+          name: apk
+          path: dist/
+          retention-days: 3
+
+  # The only job that creates the release, and only after every gate passed.
+  # A build skipped for missing secrets stays green, hence the enabled check.
+  # gh uploads the assets to a draft and publishes it last, so the phone's
+  # updater never sees a release without its APK.
+  publish:
+    needs: [check, test, test-timing, build]
+    if: github.ref_type == 'tag' && needs.build.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk
+          path: dist
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "::error::Release $GITHUB_REF_NAME already exists; delete it or tag a new version."
+            exit 1
+          fi
+          tool/release-notes.sh "${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" dist/* --title "herdr mobile $GITHUB_REF_NAME" \
+            --notes-file "$RUNNER_TEMP/notes.md"
+
+  # herdr-tui, the desktop client (rust/), per platform, as in release.yml.
+  tui:
+    if: github.ref_type == 'tag'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, asset: herdr-tui-linux-x86_64 }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, asset: herdr-tui-linux-aarch64 }
+          - { os: macos-15, target: aarch64-apple-darwin, asset: herdr-tui-macos-arm64 }
+          - { os: macos-15-intel, target: x86_64-apple-darwin, asset: herdr-tui-macos-x86_64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Rust target
+        run: |
+          rustup toolchain install stable --profile minimal --target "${{ matrix.target }}"
+          rustup default stable
+      - name: Install musl tools
+        if: contains(matrix.target, 'musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Check and test
+        working-directory: rust
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+      - name: Build
+        working-directory: rust
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
+        run: cargo build --release --locked -p herdr-tui --target "${{ matrix.target }}"
+      - name: Smoke test
+        run: rust/target/${{ matrix.target }}/release/herdr-tui --version
+      - name: Stage
+        run: |
+          mkdir dist
+          cp "rust/target/${{ matrix.target }}/release/herdr-tui" "dist/${{ matrix.asset }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+          retention-days: 3
+
+  # Attaches to the release `publish` made; it never creates one, so the
+  # desktop client cannot publish a release ahead of the APK's gates.
+  tui-publish:
+    needs: [tui, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: herdr-tui-*
+          merge-multiple: true
+      - name: Checksums and install script
+        run: |
+          cp tool/install-tui.sh dist/install.sh
+          (cd dist && sha256sum herdr-tui-* > herdr-tui-SHA256SUMS)
+          cat dist/herdr-tui-SHA256SUMS
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/* --clobber

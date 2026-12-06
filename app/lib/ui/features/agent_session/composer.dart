@@ -9,7 +9,8 @@ import '../../../data/acp/session_state.dart';
 import '../../../data/repositories/agent_session.dart';
 import '../../../data/repositories/attach_target.dart' show AttachMode;
 import '../../../fork/aside/aside_sheet.dart' show showAsideSheet;
-// Fork (F25): quotes wait above the field and count as something to send.
+// Fork (F25): a quote's note is written in the field; the comments wait
+// above it and count as something to send.
 import '../../../fork/quote_reply/quote_tray.dart';
 import '../../../fork/quote_reply/quote_tray_view.dart';
 import '../../core/kit.dart' show HerdrIcons, IconSize;
@@ -74,9 +75,10 @@ class Composer extends StatelessWidget {
     this.quotes,
   });
 
-  /// Fork (F25): quotes that go out ahead of the draft; null: none (a
-  /// composer with no transcript to quote from).
-  final QuoteTray? quotes;
+  /// Fork (F25): the comments that go out ahead of the draft, and the quote
+  /// whose note the field holds now; null: none (a composer with no
+  /// transcript to quote from).
+  final QuoteComments? quotes;
 
   /// The palette the field feeds: while it lists something, the rows between
   /// it and the field step aside.
@@ -146,7 +148,7 @@ class Composer extends StatelessWidget {
         field: ListenableBuilder(
           // The hint says why Send waits while a picture or a file is still
           // on its way.
-          listenable: attachments,
+          listenable: Listenable.merge([attachments, ?quotes]), // Fork (F25)
           builder: (context, _) => ComposerField(
             controller: controller,
             focusNode: focusNode,
@@ -154,7 +156,13 @@ class Composer extends StatelessWidget {
             keyboardOnPointerDown: editable,
             keyboardType: TextInputType.multiline,
             textInputAction: TextInputAction.newline,
-            hint: reason ?? blocked ?? attachments.waitingReason ?? hint,
+            // Fork (F25): the field holds a quote's note.
+            hint:
+                reason ??
+                blocked ??
+                ((quotes?.quoting ?? false) ? 'Your note on this…' : null) ??
+                attachments.waitingReason ??
+                hint,
             hasLeading: attaches,
           ),
         ),
@@ -163,6 +171,14 @@ class Composer extends StatelessWidget {
           builder: (context, _) {
             final hasContent =
                 controller.text.trim().isNotEmpty || !attachments.isEmpty || (quotes?.isNotEmpty ?? false);
+            // Fork (F25): while a note is written, Add (✓) takes Send's place
+            // (an empty note is a plain quote); the mic stays for the note.
+            final noting = quotes?.quoting ?? false;
+            final dictate = dictation;
+            final mic =
+                dictate != null &&
+                (noting || canSend) &&
+                (dictate.listening || (noting ? controller.text.trim().isEmpty : !hasContent));
             final (sendLabel, sendIcon) = switch (delivery) {
               SendDelivery.queued => ('Queue', LucideIcons.listPlus),
               SendDelivery.steered => ('Send to the running turn', LucideIcons.arrowUp),
@@ -192,7 +208,7 @@ class Composer extends StatelessWidget {
                       session.cancel();
                     },
                   ),
-                if (dictation case final dictate? when canSend && (dictate.listening || !hasContent))
+                if (dictate != null && mic)
                   // The mic is Send's place while there is nothing to send;
                   // a long press picks the language.
                   ComposerRoundButton(
@@ -206,8 +222,17 @@ class Composer extends StatelessWidget {
                     onLongPress: dictate.listening
                         ? null
                         : () => unawaited(showDictationLanguageSheet(context, dictate.dictation)),
+                  ),
+                if (quotes case final q? when noting)
+                  ComposerRoundButton(
+                    key: const ValueKey('quoteAdd'),
+                    label: 'Add',
+                    icon: LucideIcons.check,
+                    iconSize: IconSize.bar,
+                    ready: true,
+                    onPressed: q.add,
                   )
-                else
+                else if (!mic)
                   ComposerRoundButton(
                     key: const ValueKey('send'),
                     label: sendLabel,
@@ -248,11 +273,12 @@ class Composer extends StatelessWidget {
           // about its delivery under it, once the person engages the field
           // (focus or a draft): a turn ending must not shrink the composer
           // under an answer that is being read.
-          // Fork (F25): the quotes, as chips; a count in the compact layout.
-          if (quotes case final tray?)
+          // Fork (F25): the quote being noted, else the comments' bar; one
+          // line and a count in the compact layout.
+          if (quotes case final q?)
             HideWhenCompact(
-              compact: QuoteCount(tray: tray),
-              child: QuoteTrayView(tray: tray),
+              compact: QuoteComposerStrip(comments: q, compact: true),
+              child: QuoteComposerStrip(comments: q),
             ),
           HideWhenCompact(child: AttachmentChips(attachments: attachments)),
           HideWhenCompact(

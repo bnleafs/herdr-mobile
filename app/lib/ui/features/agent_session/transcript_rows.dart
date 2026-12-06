@@ -182,7 +182,10 @@ class AgentTextRow extends StatelessWidget {
       ),
     );
     final copy = message;
-    return _gap(gap, copy == null ? markdown : MessageCopyTarget(message: copy, child: markdown));
+    return _gap(
+      gap,
+      copy == null ? markdown : MessageCopyTarget(message: copy, partText: block.plainText, child: markdown),
+    );
   }
 }
 

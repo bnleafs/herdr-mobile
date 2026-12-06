@@ -1,20 +1,20 @@
-/// F25: how a quoted bit of the transcript is cleaned and how quotes go out.
+/// F25: how a quoted bit of the transcript is cleaned and how comments (a
+/// quote and a note on it) go out.
 ///
 /// A quote is the text a selection yields (rendered text, not Markdown
-/// source). It goes out ahead of the person's words as a Markdown blockquote,
+/// source). Each goes out as a Markdown blockquote with its note under it,
 /// the way chat apps and email put a quote above the reply.
 library;
+
+import 'package:flutter/foundation.dart' show immutable;
 
 import '../../ui/render/markdown/md_parser.dart' show normalizeNewlines;
 
 /// The most one quote sends; past it, it is cut at a word boundary.
 const maxQuoteChars = 4000;
 
-/// The most quotes one message carries (the same as attachments).
-const maxQuotes = 5;
-
-/// What a chip shows of a quote: its first line, this many characters.
-const quoteGlimpseChars = 40;
+/// The most comments one message carries.
+const maxQuotes = 10;
 
 /// [raw] cleaned for sending ([cleanQuote]) and cut to [maxQuoteChars] at a
 /// word boundary with `…`. Null when nothing is left.
@@ -52,19 +52,52 @@ String _cut(String text) {
   return '${cut.trimRight()} …';
 }
 
-/// The message sent: each quote as a blockquote (every line `> `, a blank
-/// line `>`), a blank line between quotes, then [text]. No quotes: [text]
-/// as it is; no text: the quotes alone.
-String quotedMessage(List<String> quotes, String text) {
-  if (quotes.isEmpty) return text;
-  final blocks = [for (final q in quotes) q.split('\n').map((line) => line.isEmpty ? '>' : '> $line').join('\n')]
-      .join('\n\n');
-  return text.trim().isEmpty ? blocks : '$blocks\n\n$text';
+/// One comment: a bit of the transcript ([quote], cleaned and capped) and
+/// what the person says about it ([note], may be empty: a plain quote).
+/// [messageKey] is the transcript message it came from, for its mark.
+@immutable
+class QuoteComment {
+  const QuoteComment(this.quote, {this.note = '', this.messageKey});
+
+  final String quote;
+  final String note;
+  final String? messageKey;
+
+  QuoteComment withNote(String note) => QuoteComment(quote, note: note, messageKey: messageKey);
+
+  @override
+  bool operator ==(Object other) =>
+      other is QuoteComment && other.quote == quote && other.note == note && other.messageKey == messageKey;
+
+  @override
+  int get hashCode => Object.hash(quote, note, messageKey);
 }
 
-/// What a chip shows of [quote]: its first line, cut to [quoteGlimpseChars].
-String quoteGlimpse(String quote) {
-  final first = quote.split('\n').first.trim();
-  if (first.length <= quoteGlimpseChars) return quote.contains('\n') ? '$first …' : first;
-  return '${first.substring(0, quoteGlimpseChars).trimRight()}…';
+/// [quote] as a Markdown blockquote: every line `> `, a blank line `>`.
+String blockquote(String quote) => quote.split('\n').map((line) => line.isEmpty ? '>' : '> $line').join('\n');
+
+/// The message sent: each comment as its blockquote, a blank line and its
+/// note (a comment with no note is its blockquote alone), comments a blank
+/// line apart, then the closing [text]. No comments: [text] as it is.
+String commentsMessage(List<QuoteComment> comments, String text) {
+  if (comments.isEmpty) return text;
+  final parts = [
+    for (final c in comments)
+      c.note.trim().isEmpty ? blockquote(c.quote) : '${blockquote(c.quote)}\n\n${c.note.trim()}',
+  ];
+  if (text.trim().isNotEmpty) parts.add(text);
+  return parts.join('\n\n');
+}
+
+/// [text] cut to [chars] for a screen reader, with `…` when cut.
+String spokenGlimpse(String text, [int chars = 80]) => text.length <= chars ? text : '${text.substring(0, chars)}…';
+
+/// Whether [quote] was taken from [part] (one block of a message's text):
+/// its first words, spaces folded, appear in it. A selection across blocks
+/// starts in the first of them.
+bool quoteFromPart(String quote, String part) {
+  String fold(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();
+  final head = fold(quote.split('\n').first);
+  if (head.isEmpty) return false;
+  return fold(part).contains(head.length > 24 ? head.substring(0, 24) : head);
 }

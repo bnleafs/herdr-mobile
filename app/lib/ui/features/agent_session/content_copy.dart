@@ -13,6 +13,8 @@ import '../../../fork/message_actions/message_action_sheet.dart' show Transcript
 // Fork (F25): Quote reply in the selection toolbar.
 import '../../../data/repositories/agent_session.dart' show AgentLink;
 import '../../../fork/quote_reply/quote_menu.dart';
+import '../../../fork/quote_reply/quote_tray.dart' show QuoteScope;
+import '../../../fork/quote_reply/quote_tray_view.dart' show QuoteMark;
 
 /// Copying a message (docs/screens/session.md "Copying").
 ///
@@ -103,6 +105,7 @@ class _ContentSelectionAreaState extends State<ContentSelectionArea> {
       context,
       selected: _selected,
       canReply: session != null && session.link != AgentLink.ended && session.sendBlocked == null,
+      messageKey: message?.key,
       region: region,
     );
     if (quote != null) items.insert(copyAt < 0 ? 0 : copyAt, quote);
@@ -207,10 +210,14 @@ Future<void> showMessageCopySheet(BuildContext context, TranscriptMessage messag
 /// effect without a [ContentSelectionArea] above, and none for a message with
 /// no text.
 class MessageCopyTarget extends StatelessWidget {
-  const MessageCopyTarget({super.key, required this.message, required this.child});
+  const MessageCopyTarget({super.key, required this.message, this.partText, required this.child});
 
   final TranscriptMessage message;
   final Widget child;
+
+  /// Fork (F25): the text of this block when the message is drawn as several
+  /// (an answer); its comment mark counts only what was quoted from it.
+  final String? partText;
 
   @override
   Widget build(BuildContext context) {
@@ -226,8 +233,26 @@ class MessageCopyTarget extends StatelessWidget {
         customSemanticsActions: {
           const CustomSemanticsAction(label: 'Copy message'): () => showMessageCopySheet(context, message),
         },
-        child: child,
+        child: _withMark(context, child), // Fork (F25)
       ),
+    );
+  }
+
+  // Fork (F25): the message's comment mark, over its bottom-right corner (an
+  // overlay: adding a comment moves nothing).
+  Widget _withMark(BuildContext context, Widget child) {
+    final comments = QuoteScope.find(context);
+    if (comments == null) return child;
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        child,
+        Positioned(
+          right: 0,
+          bottom: 0,
+          child: QuoteMark(comments: comments, messageKey: message.key, part: partText),
+        ),
+      ],
     );
   }
 }

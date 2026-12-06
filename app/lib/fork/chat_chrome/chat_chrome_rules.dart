@@ -1,7 +1,10 @@
 /// How fast a scroll back towards the latest line must go, in px/s over
-/// the last [chatSpeedWindow], before the hidden chrome comes in with it.
+/// the last [chatSpeedWindow], at some point in one unbroken run, and how
+/// far that run must go ([chatShowAfter]), before the hidden chrome comes in
+/// with it.
 const chatShowSpeed = 800.0;
 const chatSpeedWindow = Duration(milliseconds: 100);
+const chatShowAfter = 160.0;
 
 /// How far a finger that is bringing the chrome in may slip back (a finger
 /// lifting often moves a few px the other way) before the chrome turns and
@@ -44,21 +47,26 @@ class ChatChromeRules {
 /// it comes to rest ([settle]); meanwhile [scroll] says how the chrome
 /// follows the finger.
 class ChatChromePosition {
-  ChatChromePosition({this.showSpeed = chatShowSpeed, this.window = chatSpeedWindow});
+  ChatChromePosition({this.showSpeed = chatShowSpeed, this.window = chatSpeedWindow, this.showAfter = chatShowAfter});
 
-  /// How fast, in px/s over the last [window], a scroll back towards the
-  /// latest line must go before the chrome comes in with it.
+  /// How fast, in px/s over the last [window], a run back towards the latest
+  /// line must go at some point, and how far it must go, before the chrome
+  /// comes in with it.
   final double showSpeed;
   final Duration window;
+  final double showAfter;
 
   bool _away = false;
   bool _back = false;
 
   /// The scroll under way: its recent moves towards the latest line (when,
-  /// in microseconds, and how many px), how far it has slipped back while
+  /// in microseconds, and how many px), how far its current run back has
+  /// gone and whether it has been fast, how far it has slipped back while
   /// bringing the chrome in, and which way it last moved the chrome (true
   /// in, false out, null not at all).
   final _recent = <(int, double)>[];
+  double _run = 0;
+  bool _fast = false;
   double _slip = 0;
   bool? _cameIn;
 
@@ -70,7 +78,7 @@ class ChatChromePosition {
 
   /// A finger starts a scroll.
   void start() {
-    _recent.clear();
+    _restartRun();
     _slip = 0;
     _cameIn = null;
   }
@@ -81,16 +89,17 @@ class ChatChromePosition {
   /// than 0 it goes, more than 0 it comes, 0 it stays.
   ///
   /// Going only past the jump distance ([awayFrom]). Coming within it at
-  /// once; further up only once the scroll back goes faster than
-  /// [showSpeed] over the last [window], and from then on one to one. Speed
-  /// is the px moved back in the last [window] over the [window], so a slow
-  /// read up and down never brings the chrome, however far it goes, and one
-  /// lone move must be [showSpeed] × [window] px (80) to count on its own. Any
-  /// move away starts the measure again.
+  /// once; further up only once the current run back has both been fast
+  /// ([showSpeed] over the last [window], at any point in the run) and gone
+  /// [showAfter] px, and from then on one to one (only the part past
+  /// [showAfter] on the step that gets there). Speed is the px moved back in
+  /// the last [window] over the [window]. So a slow read up and down never
+  /// brings the chrome however far it goes, nor does a short sharp flick.
+  /// Any move away starts the run again.
   double scroll(double away, double distance, double awayFrom, Duration now) {
     if (away > 0) {
       if (distance <= awayFrom) {
-        _recent.clear();
+        _restartRun();
         return 0;
       }
       if (_cameIn == true) {
@@ -99,11 +108,11 @@ class ChatChromePosition {
         final before = _slip;
         _slip += away;
         if (_slip <= chatTurnSlop) return 0;
-        _recent.clear();
+        _restartRun();
         _cameIn = false;
         return -(_slip - (before > chatTurnSlop ? before : chatTurnSlop));
       }
-      _recent.clear();
+      _restartRun();
       _cameIn = false;
       return -away;
     }
@@ -113,13 +122,24 @@ class ChatChromePosition {
       _recent
         ..add((at, -away))
         ..removeWhere((m) => at - m.$1 >= window.inMicroseconds);
-      if (distance <= awayFrom || _cameIn == true || _speed() >= showSpeed) {
+      final before = _run;
+      _run -= away;
+      _fast = _fast || _speed() >= showSpeed;
+      if (distance <= awayFrom || _cameIn == true) {
         _cameIn = true;
         return -away;
       }
-      return 0;
+      if (!_fast || _run <= showAfter) return 0;
+      _cameIn = true;
+      return _run - (before > showAfter ? before : showAfter);
     }
     return 0;
+  }
+
+  void _restartRun() {
+    _recent.clear();
+    _run = 0;
+    _fast = false;
   }
 
   /// px/s back towards the latest line over the last [window].

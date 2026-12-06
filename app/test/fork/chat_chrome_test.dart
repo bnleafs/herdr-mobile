@@ -176,15 +176,19 @@ void main() {
       expect(position.away, isTrue);
     });
 
-    test('E46: faster than the show speed it comes one to one from there, and rests in', () {
+    test('E46: fast and past the show distance it comes one to one from there, and rests in', () {
       final position = ChatChromePosition();
       position.settle(5000, 120);
       position.start();
-      // 40 px a frame: 2500 px/s. One frame alone is 400 px/s over the window.
-      expect(position.scroll(-40, 4960, 120, frame(0)), 0);
-      expect(position.scroll(-40, 4920, 120, frame(1)), 40, reason: '80 px in the window: 800 px/s');
+      // 40 px a frame: 2500 px/s, fast from the second frame (80 px in the
+      // window), but 120 px is not far enough.
+      for (var i = 0; i < 3; i++) {
+        expect(position.scroll(-40, 4960.0 - 40 * i, 120, frame(i)), 0, reason: 'frame $i: not far enough');
+      }
+      // 60 px more: 180, so only the 20 past the show distance.
+      expect(position.scroll(-60, 4820, 120, frame(3)), 180 - chatShowAfter);
       // Coming in, slowing down keeps it coming one to one.
-      expect(position.scroll(-4, 4916, 120, frame(2)), 4);
+      expect(position.scroll(-4, 4916, 120, frame(4)), 4);
       expect(position.back, isFalse, reason: 'nothing settled yet');
       position.settle(4916, 120);
       expect(position.back, isTrue, reason: 'rests the way it came: in, though far up');
@@ -204,14 +208,20 @@ void main() {
       final position = ChatChromePosition();
       position.settle(5000, 120);
       position.start();
+      // Slow for 200 px: far enough, never fast.
+      var d = 5000.0;
+      for (var i = 0; i < 50; i++) {
+        expect(position.scroll(-4, d -= 4, 120, frame(i)), 0);
+      }
       // 60 px, then 30 px 100 ms later: the 60 has left the window.
-      expect(position.scroll(-60, 4940, 120, frame(0)), 0);
-      expect(position.scroll(-30, 4910, 120, const Duration(milliseconds: 100)), 0);
-      // 60 px, a move away, then 30 px in the same window: the 60 is gone.
-      expect(position.scroll(-60, 4850, 120, const Duration(milliseconds: 200)), 0);
-      expect(position.scroll(1, 4851, 120, const Duration(milliseconds: 210)), -1);
-      expect(position.scroll(-30, 4821, 120, const Duration(milliseconds: 220)), 0);
-      position.settle(4821, 120);
+      expect(position.scroll(-60, d -= 60, 120, const Duration(seconds: 2)), 0);
+      expect(position.scroll(-30, d -= 30, 120, const Duration(milliseconds: 2100)), 0);
+      // A move away starts the run again: 60 + 30 px in one window is fast,
+      // but 90 px is not far.
+      expect(position.scroll(1, d += 1, 120, const Duration(milliseconds: 2200)), -1);
+      expect(position.scroll(-60, d -= 60, 120, const Duration(milliseconds: 2210)), 0);
+      expect(position.scroll(-30, d -= 30, 120, const Duration(milliseconds: 2220)), 0);
+      position.settle(d, 120);
       expect(position.back, isFalse);
       // Within the jump distance coming back follows at once; resting there clears back.
       position.settle(150, 120);
@@ -221,14 +231,50 @@ void main() {
       position.settle(116, 120);
       expect(position.away, isFalse);
       expect(position.back, isFalse);
-      // One lone big move (a fling's step) counts on its own.
+      // One lone big move (a fling's step) is fast and far on its own: the
+      // part past the show distance.
       position.settle(3000, 120);
       position.start();
-      expect(position.scroll(-200, 2800, 120, frame(40)), 200);
+      expect(position.scroll(-200, 2800, 120, frame(40)), 200 - chatShowAfter);
       position.settle(2500, 120);
       expect(position.back, isTrue);
       position.forgetBack();
       expect(position.back, isFalse);
+    });
+
+    test('E52: it takes both: a short sharp flick never shows, fast and long does, slow and long never', () {
+      // Short and sharp: 2 frames of 60 px (fast, 120 px).
+      final flick = ChatChromePosition()..settle(5000, 120);
+      flick.start();
+      expect(flick.scroll(-60, 4940, 120, frame(0)), 0);
+      expect(flick.scroll(-60, 4880, 120, frame(1)), 0);
+      flick.settle(4880, 120);
+      expect(flick.back, isFalse);
+      // Fast and long: 5 frames of 60 px (300 px).
+      final long = ChatChromePosition()..settle(5000, 120);
+      long.start();
+      var shown = 0.0;
+      for (var i = 0; i < 5; i++) {
+        shown += long.scroll(-60, 4940.0 - 60 * i, 120, frame(i));
+      }
+      expect(shown, 300 - chatShowAfter);
+      long.settle(4700, 120);
+      expect(long.back, isTrue);
+      // Slow and long: 4 px a frame for 800 px.
+      final slow = ChatChromePosition()..settle(5000, 120);
+      slow.start();
+      for (var i = 0; i < 200; i++) {
+        expect(slow.scroll(-4, 4996.0 - 4 * i, 120, frame(i)), 0, reason: 'frame $i');
+      }
+      // Fast at any point counts: a quick start that slows down still
+      // shows once the run reaches the show distance.
+      final quick = ChatChromePosition()..settle(5000, 120);
+      quick.start();
+      expect(quick.scroll(-100, 4900, 120, frame(0)), 0, reason: 'fast, 100 px');
+      for (var i = 1; i <= 15; i++) {
+        quick.scroll(-4, 4900.0 - 4 * i, 120, frame(i));
+      }
+      expect(quick.scroll(-4, 4836, 120, frame(16)), 4, reason: 'slow now, but the run was fast and is past 160');
     });
   });
 
@@ -237,13 +283,13 @@ void main() {
       final p = ChatChromePosition();
       p.settle(2000, 120);
       p.start();
-      expect(p.scroll(-100, 1900, 120, Duration.zero), closeTo(100, 0.01), reason: 'fast: 100 px in one frame');
+      expect(p.scroll(-200, 1900, 120, Duration.zero), closeTo(40, 0.01), reason: 'fast and 200 px: 40 past 160');
       expect(p.scroll(3, 1903, 120, const Duration(milliseconds: 16)), 0, reason: 'a finger lifting slips back');
       expect(p.scroll(4, 1907, 120, const Duration(milliseconds: 32)), 0, reason: 'still within 8 px');
       p.settle(1907, 120);
       expect(p.back, isTrue, reason: 'it rests the way it was going');
       p.start();
-      expect(p.scroll(-100, 1807, 120, const Duration(seconds: 1)), closeTo(100, 0.01));
+      expect(p.scroll(-200, 1807, 120, const Duration(seconds: 1)), closeTo(40, 0.01));
       expect(p.scroll(6, 1813, 120, const Duration(milliseconds: 1016)), 0);
       expect(
         p.scroll(6, 1819, 120, const Duration(milliseconds: 1032)),
@@ -891,12 +937,8 @@ void main() {
     /// Steps of [step] px a frame towards the latest line until the bar is
     /// all the way in: it must start within [startBy] steps and then move one
     /// to one with each step.
-    Future<void> expectComesInFast(
-      WidgetTester tester,
-      TestGesture gesture, {
-      double step = 40,
-      int startBy = 3,
-    }) async {
+    Future<void> expectComesInFast(WidgetTester tester, TestGesture gesture, {double step = 40, int? startBy}) async {
+      startBy ??= (chatShowAfter / step).ceil() + 1;
       double? last = barTop(tester);
       expect(last, isNull);
       var moving = 0;
@@ -949,6 +991,21 @@ void main() {
       await release(tester, gesture);
       expect(shown(tester), isTrue);
       expect(transcriptPosition(tester).extentAfter, greaterThan(screenful(tester)));
+    });
+
+    testWidgets('E51: far up, a sharp short flick back (2 frames of 60 px) keeps the chrome hidden', (tester) async {
+      await farUp(tester, screens: 6);
+      final position = transcriptPosition(tester);
+      final from = position.pixels;
+      final gesture = await dragBack(tester);
+      for (var i = 0; i < 2; i++) {
+        await gesture.moveBy(const Offset(0, -60));
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(barTop(tester), isNull, reason: 'step $i: fast, but short');
+      }
+      expect(position.pixels - from, lessThan(160));
+      await release(tester, gesture);
+      expect(shown(tester), isFalse);
     });
 
     testWidgets('E41: a wobble (down 30, up 10, …) never shows the chrome', (tester) async {

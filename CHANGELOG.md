@@ -4,6 +4,20 @@ What changed for the person using herdr mobile, newest first. Versions follow
 `0.1.x` patch releases; each section is the release notes of its GitHub
 release.
 
+## [0.1.78] - 2026-12-06
+
+### Quote reply
+
+Select any text in a chat and tap `Quote reply`: it waits as a small chip
+above the message box. Quote a few bits, from different messages, then send:
+the quotes go first, your reply after, all in one message.
+
+- Reading back through a chat, a slow scroll up and down now keeps full
+  screen however far you go; a quick swipe down brings the top bar and
+  message box back.
+- `Retry response` shows again in the menu when you select text in the
+  agent's last answer.
+
 ## [0.1.77] - 2026-12-06
 
 ### Scroll down to bring the message box back

@@ -153,18 +153,33 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver, Si
   /// changed. The chrome slides ([ChromeSlide]); the content follows its
   /// edges frame by frame, so nothing jumps.
   void _change(VoidCallback change, {String? because}) {
-    final was = (hidden: _hidden, landscape: _in.landscape, draft: _in.draft, away: _position.away);
+    final was = (
+      hidden: _hidden,
+      landscape: _in.landscape,
+      draft: _in.draft,
+      away: _position.away,
+      back: _position.back,
+    );
     change();
     final rotated = _in.landscape != was.landscape;
-    if (rotated) _revealed = false;
-    final now = (hidden: _hidden, landscape: _in.landscape, draft: _in.draft, away: _position.away);
+    if (rotated) {
+      _revealed = false;
+      _position.forgetBack();
+    }
+    final now = (
+      hidden: _hidden,
+      landscape: _in.landscape,
+      draft: _in.draft,
+      away: _position.away,
+      back: _position.back,
+    );
     if (now != was) {
       setState(() {});
       if (now.hidden != was.hidden) widget.onHidden?.call(now.hidden);
     }
     _syncSystemUi();
     _drive();
-    if (rotated || now.hidden != was.hidden || now.away != was.away) {
+    if (rotated || now.hidden != was.hidden || now.away != was.away || now.back != was.back) {
       _report(because ?? (rotated ? 'rotate' : 'change'));
     }
   }
@@ -210,28 +225,31 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver, Si
   void _scrubStart() {
     if (_pinned) return;
     _scrubbing = true;
+    _position.start();
     _motion._controller.stop();
   }
 
   /// The finger moved the chat [away] px further from its latest line (less
   /// than 0: nearer), to [distance] px from it as the chat would be without
-  /// the chrome. The chrome follows the finger one to one, on the same line
-  /// the rest uses: going only past the jump distance, coming back only
-  /// within it, so letting go never turns it round.
+  /// the chrome. The chrome follows the finger one to one where
+  /// [ChatChromePosition.scroll] says: going only past the jump distance,
+  /// coming within it or after the dead zone ([chatShowAfter]) of scrolling
+  /// back. On release it rests the way it last moved, so letting go never
+  /// turns it round.
   void _scrub(double away, double distance, double awayFrom) {
     if (!_active || !_scrubbing || _pinned) return;
+    final follow = _position.scroll(away, distance, awayFrom);
     final travel = _motion.travel;
-    if (travel <= 0) return;
+    if (travel <= 0 || follow == 0) return;
     final c = _motion._controller;
-    if ((away > 0 && distance > awayFrom) || (away < 0 && distance <= awayFrom)) {
-      c.value = (c.value - away / travel).clamp(0.0, 1.0);
-    }
+    c.value = (c.value + follow / travel).clamp(0.0, 1.0);
   }
 
   bool get _hidden => ChatChromeRules.hidden(
     landscape: _in.landscape,
     revealed: _revealed,
     away: _position.away,
+    back: _position.back,
     keyboard: _in.keyboard,
     palette: _in.palette,
     pending: _in.needs.request || _in.needs.terminal || _in.needs.login,
@@ -274,6 +292,7 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver, Si
           'a11y': f(_accessible),
           'away': f(_position.away),
           'shown': f(_revealed),
+          'back': f(_position.back),
           'top': f(_top),
           'hidden': f(_hidden),
         },

@@ -10,6 +10,9 @@ import 'package:herdr_mobile/ui/core/kit.dart';
 import '../../render/markdown/markdown.dart';
 import '../../../fork/message_actions/message_actions_controller.dart';
 import '../../../fork/message_actions/message_action_sheet.dart' show TranscriptSessionScope;
+// Fork (F25): Quote reply in the selection toolbar.
+import '../../../data/repositories/agent_session.dart' show AgentLink;
+import '../../../fork/quote_reply/quote_menu.dart';
 
 /// Copying a message (docs/screens/session.md "Copying").
 ///
@@ -84,9 +87,25 @@ class ContentSelectionArea extends StatefulWidget {
 class _ContentSelectionAreaState extends State<ContentSelectionArea> {
   final _tracker = MessageCopyTracker();
 
-  Widget _menu(BuildContext context, SelectableRegionState region) {
+  // Fork (F25): what is selected now, for Quote reply.
+  String? _selected;
+
+  // Fork (F25): `menuContext` is the toolbar's, built in the root overlay
+  // above the route: the screen's scopes are looked up from this State's own
+  // context (this also lets Retry find its session again).
+  Widget _menu(BuildContext menuContext, SelectableRegionState region) {
     final message = _tracker.message;
     final items = [...region.contextMenuButtonItems];
+    final session = context.getInheritedWidgetOfExactType<TranscriptSessionScope>()?.session;
+    // Fork (F25): Quote reply first, then Copy and Copy message.
+    final copyAt = items.indexWhere((i) => i.type == ContextMenuButtonType.copy);
+    final quote = quoteMenuItem(
+      context,
+      selected: _selected,
+      canReply: session != null && session.link != AgentLink.ended && session.sendBlocked == null,
+      region: region,
+    );
+    if (quote != null) items.insert(copyAt < 0 ? 0 : copyAt, quote);
     if (message != null && message.text.isNotEmpty) {
       void run(void Function(BuildContext) copy) {
         region
@@ -99,7 +118,6 @@ class _ContentSelectionAreaState extends State<ContentSelectionArea> {
       // rest behind its overflow, and these are what a transcript needs most
       // (Share and Select all can wait there).
       final after = items.indexWhere((i) => i.type == ContextMenuButtonType.copy) + 1;
-      final session = TranscriptSessionScope.of(context);
       final canRetry =
           session != null && const MessageActionsController().capabilitiesOf(message, session: session).canRetry;
       items.insertAll(after, [
@@ -130,7 +148,12 @@ class _ContentSelectionAreaState extends State<ContentSelectionArea> {
     child: Listener(
       behavior: HitTestBehavior.translucent,
       onPointerDown: (e) => _tracker.anyDown(e.pointer),
-      child: SelectionArea(contextMenuBuilder: _menu, child: widget.child),
+      child: SelectionArea(
+        contextMenuBuilder: _menu,
+        // Fork (F25): kept for Quote reply.
+        onSelectionChanged: (content) => _selected = content?.plainText,
+        child: widget.child,
+      ),
     ),
   );
 }

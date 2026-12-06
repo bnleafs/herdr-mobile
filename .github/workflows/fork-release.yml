@@ -1,0 +1,170 @@
+name: Fork release (dry run)
+
+# Fork only (MegaWatt, PATCHES.md F26 when it takes over tags). Slice 1 of the
+# release speed-up: the tests run beside the APK build instead of before it.
+# This file has no upload and no release step: the APK never leaves the runner.
+# It is started by hand (gh workflow run fork-release.yml --ref jaya) to measure
+# the fork's shard times, the build time and what an arm64-only build saves.
+# release.yml stays the live release path until the switch slice.
+#
+# The fork's build sets appIdSuffix=.jaya, which turns off Gradle's "no release
+# key" stop (app/android/app/build.gradle.kts), so only two checks keep a
+# debug-signed APK from being made: the secrets check and the apksigner check.
+# Both are copied unchanged from release.yml.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # analyze, format and design lint, plus the version and notes check a tag gets.
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.6
+          cache: true
+
+      - name: Version has release notes
+        run: |
+          have="$(sed -n 's/^version: \([0-9.]*\)+.*/\1/p' app/pubspec.yaml)"
+          tool/release-notes.sh "$have" > "$RUNNER_TEMP/notes.md"
+
+      - name: Analyze and design lint
+        run: tool/check.sh --quick
+
+  test:
+    name: test (${{ matrix.shard }}/4)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.6
+          cache: true
+
+      - name: Test
+        env:
+          HERDR_TEST_ONLY: rest
+          HERDR_TEST_SHARD: ${{ matrix.shard }}/4
+        run: tool/check.sh --tests
+
+  # The `timing` tests assert on real time and fail on a busy CPU, so they run
+  # alone and never block (as in release.yml).
+  test-timing:
+    name: test (timing)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.6
+          cache: true
+
+      - name: Test
+        env:
+          HERDR_TEST_ONLY: timing
+        run: tool/check.sh --tests
+
+  # Two legs: the shipped arm+arm64 APK, and arm64 alone to measure the saving.
+  build:
+    name: build (${{ matrix.leg }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { leg: arm+arm64, platforms: 'android-arm,android-arm64' }
+          - { leg: arm64, platforms: android-arm64 }
+    steps:
+      - name: Check signing secrets
+        id: sign
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=Release skipped::Signing secrets are not configured, so nothing was built or published. See README, 'Android release build'."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v5
+        if: steps.sign.outputs.enabled == 'true'
+
+      - uses: actions/setup-java@v5
+        if: steps.sign.outputs.enabled == 'true'
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - uses: subosito/flutter-action@v2
+        if: steps.sign.outputs.enabled == 'true'
+        with:
+          channel: stable
+          flutter-version: 3.47.6
+          cache: true
+
+      - name: Restore signing key
+        if: steps.sign.outputs.enabled == 'true'
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/release.jks"
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyPassword=$STORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+          } > app/android/key.properties
+
+      - name: Build APK
+        if: steps.sign.outputs.enabled == 'true'
+        working-directory: app
+        env:
+          MEGAWATT_SENTRY_DSN: ${{ secrets.MEGAWATT_SENTRY_DSN }}
+          MEGAWATT_POSTHOG_KEY: ${{ secrets.MEGAWATT_POSTHOG_KEY }}
+          MEGAWATT_POSTHOG_HOST: ${{ secrets.MEGAWATT_POSTHOG_HOST }}
+        run: flutter build apk --release --target-platform ${{ matrix.platforms }} --split-debug-info=build/symbols --dart-define=APP_REPOSITORY=${{ github.repository }} --dart-define=MEGAWATT_SENTRY_DSN="$MEGAWATT_SENTRY_DSN" --dart-define=MEGAWATT_POSTHOG_KEY="$MEGAWATT_POSTHOG_KEY" --dart-define=MEGAWATT_POSTHOG_HOST="$MEGAWATT_POSTHOG_HOST" --android-project-arg=appIdSuffix=.jaya
+
+      - name: Verify signature is not the debug key
+        if: steps.sign.outputs.enabled == 'true'
+        run: |
+          apksigner="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+          "$apksigner" verify --print-certs app/build/app/outputs/flutter-apk/app-release.apk \
+            | tee /tmp/cert.txt
+          ! grep -qi "Android Debug" /tmp/cert.txt
+
+      - name: APK size
+        if: steps.sign.outputs.enabled == 'true'
+        run: |
+          size="$(stat -c %s app/build/app/outputs/flutter-apk/app-release.apk)"
+          echo "${{ matrix.leg }}: $size bytes" | tee -a "$GITHUB_STEP_SUMMARY"

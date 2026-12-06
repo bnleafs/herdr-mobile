@@ -9,6 +9,9 @@ import '../../../data/acp/session_state.dart';
 import '../../../data/repositories/agent_session.dart';
 import '../../../data/repositories/attach_target.dart' show AttachMode;
 import '../../../fork/aside/aside_sheet.dart' show showAsideSheet;
+// Fork (F25): quotes wait above the field and count as something to send.
+import '../../../fork/quote_reply/quote_tray.dart';
+import '../../../fork/quote_reply/quote_tray_view.dart';
 import '../../core/kit.dart' show HerdrIcons, IconSize;
 import '../../support/tap_guard.dart';
 import '../composer/composer_frame.dart';
@@ -68,7 +71,12 @@ class Composer extends StatelessWidget {
     this.onStop,
     this.dictation,
     this.commands,
+    this.quotes,
   });
+
+  /// Fork (F25): quotes that go out ahead of the draft; null: none (a
+  /// composer with no transcript to quote from).
+  final QuoteTray? quotes;
 
   /// The palette the field feeds: while it lists something, the rows between
   /// it and the field step aside.
@@ -151,9 +159,10 @@ class Composer extends StatelessWidget {
           ),
         ),
         trailing: ListenableBuilder(
-          listenable: Listenable.merge([controller, attachments, ?dictation]),
+          listenable: Listenable.merge([controller, attachments, ?dictation, ?quotes]), // Fork (F25)
           builder: (context, _) {
-            final hasContent = controller.text.trim().isNotEmpty || !attachments.isEmpty;
+            final hasContent =
+                controller.text.trim().isNotEmpty || !attachments.isEmpty || (quotes?.isNotEmpty ?? false);
             final (sendLabel, sendIcon) = switch (delivery) {
               SendDelivery.queued => ('Queue', LucideIcons.listPlus),
               SendDelivery.steered => ('Send to the running turn', LucideIcons.arrowUp),
@@ -239,6 +248,12 @@ class Composer extends StatelessWidget {
           // about its delivery under it, once the person engages the field
           // (focus or a draft): a turn ending must not shrink the composer
           // under an answer that is being read.
+          // Fork (F25): the quotes, as chips; a count in the compact layout.
+          if (quotes case final tray?)
+            HideWhenCompact(
+              compact: QuoteCount(tray: tray),
+              child: QuoteTrayView(tray: tray),
+            ),
           HideWhenCompact(child: AttachmentChips(attachments: attachments)),
           HideWhenCompact(
             child: HideWhileCommanding(

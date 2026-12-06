@@ -31,6 +31,9 @@ import 'package:herdr_mobile/ui/core/kit.dart';
 
 import '../../../fork/aside/aside_sheet.dart' show showAsideSheet;
 import '../../../fork/message_actions/message_action_sheet.dart' show ComposerDraftScope;
+// Fork (F25): quotes queued from the transcript go first in the next message.
+import '../../../fork/quote_reply/quote_format.dart' show quotedMessage;
+import '../../../fork/quote_reply/quote_tray.dart';
 
 import '../../../data/repositories/fleet_repository.dart';
 import '../../../data/repositories/terminal_settings.dart';
@@ -138,6 +141,9 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
   late final _commands = CommandPaletteModel(source: _commandSource, usage: context.read<SlashUsage?>());
   late final _unknown = UnknownCommandGuard(input: _input, model: _commands);
 
+  // Fork (F25): the quotes waiting for the next message.
+  final _quotes = QuoteTray();
+
   late final Widget _plan = PlanHeader(session: widget.session);
 
   /// Built again once, when [_resolveSinceLeft] has the divider's data.
@@ -184,6 +190,8 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
       onSubmitAfter: () => _submit(after: true),
       onStop: _stopTapped,
       commands: _commands,
+      // Fork (F25)
+      quotes: _quotes,
     ),
   );
 
@@ -283,6 +291,7 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
     _commandSource.dispose();
     _input.dispose();
     _attachments.dispose();
+    _quotes.dispose(); // Fork (F25)
     _focus.dispose();
     super.dispose();
   }
@@ -483,7 +492,8 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
   void _submit({bool after = false}) {
     final session = widget.session;
     // Nothing typed, nothing refused: an empty Send has nothing to explain.
-    final hasContent = _input.text.trim().isNotEmpty || !_attachments.isEmpty;
+    // Fork (F25): quotes alone are something to send.
+    final hasContent = _input.text.trim().isNotEmpty || !_attachments.isEmpty || _quotes.isNotEmpty;
     void refuse(String why) {
       if (!hasContent) return;
       Haptics.failed();
@@ -495,7 +505,7 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
     if (blocked != null) return refuse(blocked);
     if (!_attachments.canSend) return;
     final text = _input.text.trim();
-    if (text.isEmpty && _attachments.isEmpty) return;
+    if (text.isEmpty && _attachments.isEmpty && _quotes.isEmpty) return; // Fork (F25)
     final isBtw = _isBtw(session, text);
     final busy =
         session.isObserved &&
@@ -510,6 +520,12 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
     // A `/word` the agent does not list waits for the person's word (see
     // [UnknownCommandGuard]); nothing is cleared or sent.
     if (_unknown.holds(text)) return;
+    // Fork (F25): a line that starts with `/` (a command, or a path) goes as
+    // typed, and the quotes wait for the next message; otherwise they go
+    // first. Taken here: every path below this one sends.
+    final command = text.startsWith('/');
+    if (command && _quotes.isNotEmpty) showToast(context, 'Sent without your quotes; they’re still waiting');
+    final quoted = command ? const <String>[] : _quotes.take();
     final chips = _attachments.items;
     // Taken before the send: if the person leaves while it is out, the screen
     // is gone when it fails, and neither the toast overlay nor the draft's
@@ -534,12 +550,13 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
         session,
         text,
         chips,
-        composePrompt(text, _attachments.take()),
+        composePrompt(quotedMessage(quoted, text), _attachments.take()), // Fork (F25)
         context.read<SentPhrases?>(),
         toaster,
         screens,
         after: after,
         isBtw: isBtw,
+        quoted: quoted, // Fork (F25)
       ),
     );
   }
@@ -594,6 +611,7 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
     AgentScreens? screens, {
     bool after = false,
     bool isBtw = false,
+    List<String> quoted = const [], // Fork (F25)
   }) async {
     final sent = isBtw ? await session.send(text) : await session.sendBlocks(blocks, queue: after);
     if (sent) {
@@ -609,9 +627,10 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
       Haptics.failed();
       _giveBack(text);
       _attachments.restore(chips);
+      _quotes.restore(quoted); // Fork (F25)
       return;
     }
-    _giveBackAfterLeaving(text, chips, toaster, screens);
+    _giveBackAfterLeaving(text, chips, toaster, screens, quotesLost: quoted.isNotEmpty);
   }
 
   void _switchToTerminal(BuildContext context, AgentSessionView session, Toaster? toaster) {
@@ -661,14 +680,21 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
   /// haptic) says the message did not go. The chips live and die with the
   /// screen (a prepared picture or an upload has no home outside it), so the
   /// toast says they were not kept.
-  void _giveBackAfterLeaving(String text, List<Attachment> chips, Toaster? toaster, AgentScreens? screens) {
+  void _giveBackAfterLeaving(
+    String text,
+    List<Attachment> chips,
+    Toaster? toaster,
+    AgentScreens? screens, {
+    bool quotesLost = false, // Fork (F25)
+  }) {
     final agent = widget.agent;
     final keep = text.isNotEmpty && agent != null && screens != null;
     if (keep) {
       final newer = screens.draftOf(agent);
       screens.keepDraft(agent, newer.isEmpty ? text : '$text\n$newer');
     }
-    final lost = chips.isEmpty ? '' : ' Its attachments were not kept: attach them again.';
+    var lost = chips.isEmpty ? '' : ' Its attachments were not kept: attach them again.';
+    if (quotesLost) lost += ' Its quotes were not kept.'; // Fork (F25)
     toaster?.show(
       '${keep ? 'Not sent. Your message is back in the draft.' : 'Not sent.'}$lost',
       kind: ToastKind.failed,
@@ -713,6 +739,7 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
       // pieces slide away and stay in the tree (keeping their state).
       child: ChatChrome(
         view: ChromeView.chat,
+        quotes: _quotes, // Fork (F25): quotes count as a draft (the dot)
         watch: widget.session,
         needs: () {
           final s = widget.session;
@@ -745,10 +772,14 @@ class _AgentSessionScreenState extends State<AgentSessionScreen> with WidgetsBin
             plan: _plan,
             // A code block or a table that scrolls sideways keeps its
             // swipe: it is not a step to the next agent.
-            transcript: switch (widget.agent) {
-              final agent? => AgentSwipe(agent: agent, child: _transcript),
-              null => _transcript,
-            },
+            // Fork (F25): the transcript's toolbar quotes into this screen's tray.
+            transcript: QuoteScope(
+              tray: _quotes,
+              child: switch (widget.agent) {
+                final agent? => AgentSwipe(agent: agent, child: _transcript),
+                null => _transcript,
+              },
+            ),
             // Tickers off: its toast shelf steps aside, so a toast drops to
             // the bottom edge instead of above nothing.
             bottom: TickerMode(enabled: !hidden, child: _bottom),

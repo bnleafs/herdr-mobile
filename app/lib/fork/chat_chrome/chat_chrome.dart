@@ -9,6 +9,8 @@ import '../../ui/core/kit.dart';
 import '../../ui/features/composer/command_model.dart' show CommandPaletteModel, commandAt;
 import '../telemetry/envelope.dart' show TelemetryStage;
 import '../telemetry/telemetry.dart' show ForkTelemetry;
+import '../quote_reply/quote_tray.dart' show QuoteTray;
+import '../quote_reply/quote_tray_view.dart' show quoteCountText;
 import 'chat_chrome_rules.dart';
 
 /// Why a view's chrome must stay: the agent needs the person.
@@ -35,6 +37,7 @@ class ChatChrome extends StatefulWidget {
     required this.commands,
     required this.builder,
     this.onHidden,
+    this.quotes,
   });
 
   final ChromeView view;
@@ -49,6 +52,10 @@ class ChatChrome extends StatefulWidget {
   /// Told the answer whenever it changes, for chrome built above this widget
   /// (the terminal view's top bar).
   final ValueChanged<bool>? onHidden;
+
+  /// F25: quotes waiting in the composer count as a draft (the dot); null
+  /// where nothing is quoted (the terminal view).
+  final QuoteTray? quotes;
 
   @override
   State<ChatChrome> createState() => _ChatChromeState();
@@ -91,6 +98,7 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver, Si
     widget.watch.addListener(_recompute);
     widget.input.addListener(_recompute);
     widget.commands.addListener(_recompute);
+    widget.quotes?.addListener(_recompute);
   }
 
   @override
@@ -117,6 +125,7 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver, Si
     widget.watch.removeListener(_recompute);
     widget.input.removeListener(_recompute);
     widget.commands.removeListener(_recompute);
+    widget.quotes?.removeListener(_recompute);
     if (_immersiveOwner == this) {
       _immersiveOwner = null;
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -196,7 +205,7 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver, Si
       keyboard: view.viewInsets.bottom > 0,
       needs: needs,
       palette: token != null && widget.commands.match(token.text).isNotEmpty,
-      draft: widget.input.text.trim().isNotEmpty,
+      draft: widget.input.text.trim().isNotEmpty || (widget.quotes?.isNotEmpty ?? false),
     );
   }
 
@@ -362,7 +371,9 @@ class _ChatChromeState extends State<ChatChrome> with WidgetsBindingObserver, Si
               left: 0,
               right: 0,
               bottom: MediaQuery.paddingOf(context).bottom,
-              child: Center(child: _DraftDot(onTap: _reveal)),
+              child: Center(
+                child: _DraftDot(onTap: _reveal, quotes: widget.quotes?.length ?? 0),
+              ),
             ),
         ],
       ),
@@ -887,9 +898,12 @@ class _Inputs {
 /// A dot at the bottom edge of a full-screen view while the composer holds
 /// unsent text; tapping it brings the chrome (and the draft) back.
 class _DraftDot extends StatelessWidget {
-  const _DraftDot({required this.onTap});
+  const _DraftDot({required this.onTap, this.quotes = 0});
 
   final VoidCallback onTap;
+
+  /// F25: quotes waiting with the draft, said in the label.
+  final int quotes;
 
   @override
   Widget build(BuildContext context) {
@@ -897,7 +911,9 @@ class _DraftDot extends StatelessWidget {
     return PressBuilder(
       key: const Key('chatDraftDot'),
       onTap: onTap,
-      semanticLabel: 'Unsent message: show the composer',
+      semanticLabel: quotes == 0
+          ? 'Unsent message: show the composer'
+          : 'Unsent message with ${quoteCountText(quotes)}: show the composer',
       minTapSize: kMinTap,
       builder: (context, pressed) => Container(
         width: Gap.sm,

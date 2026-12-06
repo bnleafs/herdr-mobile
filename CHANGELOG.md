@@ -4,6 +4,19 @@ What changed for the person using herdr mobile, newest first. Versions follow
 `0.1.x` patch releases; each section is the release notes of its GitHub
 release.
 
+## [0.1.79] - 2026-12-06
+
+### Comment on what you read
+
+`Quote reply` now works like comments: select text, tap it, and write your
+note for that bit right above the message box. Tap ✓ and you are back where
+you were reading; the message shows a 💬 mark. Comment on a few bits, manage
+them from the "💬 comments" bar, then send: each quote goes with your note
+under it, in one message.
+
+- Far up in a chat, the top bar and message box come back only on a quick
+  scroll down of some length; a short flick or a slow read keeps full screen.
+
 ## [0.1.78] - 2026-12-06
 
 ### Quote reply
